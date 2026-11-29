@@ -1,6 +1,10 @@
 package admission
 
-import "slices"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 // Store holds events, open requests, and admissions. The Service
 // serializes every call, so implementations need no locking of their own.
@@ -8,6 +12,9 @@ import "slices"
 type Store interface {
 	Event(id string) (Event, bool)
 	PutEvent(event Event)
+	// EventsActiveAt returns the events whose end plus grace is at or
+	// after at, ordered by identifier.
+	EventsActiveAt(at time.Time) []Event
 	// Requests returns the open requests for one event.
 	Requests(eventID string) []Request
 	PutRequest(request Request)
@@ -52,6 +59,20 @@ func NewMemoryStore() *MemoryStore {
 func (s *MemoryStore) Event(id string) (Event, bool) {
 	event, ok := s.events[id]
 	return cloneEvent(event), ok
+}
+
+// EventsActiveAt returns the events whose end plus grace is at or after
+// at, ordered by identifier.
+func (s *MemoryStore) EventsActiveAt(at time.Time) []Event {
+	active := make([]Event, 0)
+	for _, event := range s.events {
+		if event.End.Add(event.grace()).Before(at) {
+			continue
+		}
+		active = append(active, cloneEvent(event))
+	}
+	slices.SortFunc(active, func(a, b Event) int { return strings.Compare(a.ID, b.ID) })
+	return active
 }
 
 // PutEvent stores an event, replacing one with the same identifier.

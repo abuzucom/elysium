@@ -281,8 +281,17 @@ These Gate 0 findings remain unverified.
   ones. A timeout ends the sweep at once, because the room service is
   then likely unreachable, and the next sweep continues after the last
   device attempted. Other failures skip only that device. The error
-  reports a failure count and the first failure. The server loop that
-  calls the sweep periodically does not exist yet.
+  reports a failure count and the first failure.
+- `ExpirySweeper` runs the sweep every 15 seconds, so removal at an
+  admission end lags by at most one interval plus the sweep itself. It
+  sweeps every event whose end plus grace lies within 15 minutes of the
+  latest possible venue time or later, and every event that still has
+  devices on its retry list. Without usable venue time it sweeps
+  nothing that pass. Errors go to an `OnError` callback that the server
+  wires to its logger. A pass that outlasts the interval delays the next
+  one. A removal owed beyond the 15-minute linger that did not fit the
+  retry list is not swept again. No server process starts the sweeper
+  yet; it arrives with the HTTP API increment.
 - Room service calls use a room admin token scoped to one room with a
   60-second lifetime. LiveKit checks it against the controller system
   clock. Each call times out after 10 seconds whatever the caller's
