@@ -8,8 +8,8 @@ import (
 
 // Experimental values (docs/backlog.md).
 const (
-	// ExpirySweepInterval is how often the expiry sweep loop runs. Removal
-	// at an admission end can lag by up to one interval.
+	// ExpirySweepInterval is the wait between expiry sweep passes. Removal
+	// at an admission end can lag by up to one interval plus one pass.
 	ExpirySweepInterval = 15 * time.Second
 	// ExpirySweepLinger keeps an event in the sweep after its end plus
 	// grace, so the sweeps that remove its last devices still run.
@@ -19,8 +19,8 @@ const (
 // SweeperConfig wires an ExpirySweeper. Every field is required.
 type SweeperConfig struct {
 	Service *Service
-	// Interval separates the start of one sweep pass from the next.
-	// Production code passes ExpirySweepInterval.
+	// Interval is the wait between the end of one sweep pass and the start
+	// of the next. Production code passes ExpirySweepInterval.
 	Interval time.Duration
 	// OnError receives each sweep error with its event identifier. The
 	// identifier is empty when the pass could not select events. The
@@ -73,18 +73,19 @@ func (w *ExpirySweeper) SweepOnce(ctx context.Context) {
 	}
 }
 
-// Run sweeps at once and then every Interval until ctx ends, and returns
-// ctx.Err(). A pass that outlasts the interval delays the next one rather
-// than overlapping it.
+// Run sweeps at once, then waits Interval after each pass ends before the
+// next, until ctx ends, and returns ctx.Err(). The wait follows the end of
+// a pass, so a slow room service still gets a full interval of rest.
 func (w *ExpirySweeper) Run(ctx context.Context) error {
-	ticker := time.NewTicker(w.cfg.Interval)
-	defer ticker.Stop()
+	timer := time.NewTimer(w.cfg.Interval)
+	defer timer.Stop()
 	for {
 		w.SweepOnce(ctx)
+		timer.Reset(w.cfg.Interval)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-timer.C:
 		}
 	}
 }

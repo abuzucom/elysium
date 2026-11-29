@@ -186,3 +186,50 @@ func TestExpirySweeperRunSweepsUntilCancelled(t *testing.T) {
 		t.Fatal("Run did not return after cancellation")
 	}
 }
+
+func TestExpirySweeperRunWaitsIntervalAfterSlowPass(t *testing.T) {
+	const (
+		interval = 20 * time.Millisecond
+		passTime = 3 * interval
+	)
+	f := newFixture(t)
+	admission := f.admit(t, newTestDevice(t))
+	f.clock.set(synchronizedAt(admission.ValidUntil))
+	// The removal keeps failing, so every pass calls the room service.
+	f.rooms.setErr(errRoomService)
+	var mu sync.Mutex
+	var starts, ends []time.Time
+	f.rooms.setDuring(func() {
+		mu.Lock()
+		starts = append(starts, time.Now())
+		mu.Unlock()
+		time.Sleep(passTime)
+		mu.Lock()
+		ends = append(ends, time.Now())
+		mu.Unlock()
+	})
+	sweeper, _ := newTestSweeper(t, f, interval)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- sweeper.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		count := len(starts)
+		mu.Unlock()
+		if count >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Run made fewer than two passes within 5s")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if gap := starts[1].Sub(ends[0]); gap < interval {
+		t.Fatalf("next pass started %v after the slow pass ended, want at least %v", gap, interval)
+	}
+}
