@@ -191,3 +191,12 @@ func TestRunRejectsBadConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestReadSecretRejectsOversizedFile(t *testing.T) {
+	if _, err := readSecret(writeSecret(t, strings.Repeat("s", maxSecretFileBytes+1), 0o600)); err == nil {
+		t.Fatal("readSecret accepted a secret file over the size bound")
+	}
+	if _, err := readSecret(writeSecret(t, strings.Repeat("s", maxSecretFileBytes), 0o600)); err != nil {
+		t.Fatalf("readSecret refused a secret at the size bound: %v", err)
+	}
+}

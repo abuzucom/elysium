@@ -31,6 +31,10 @@ const defaultMaxClockOffset = 5 * time.Second
 // carry: any access for group or others.
 const secretFileModeMask os.FileMode = 0o077
 
+// maxSecretFileBytes bounds the secret file read. LiveKit secrets are
+// short; a larger file is a misconfiguration.
+const maxSecretFileBytes = 4096
+
 // config holds the command-line configuration.
 type config struct {
 	liveKitURL     string
@@ -75,26 +79,62 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	return cfg, nil
 }
 
-// readSecret reads the LiveKit API secret from path. It refuses a file
-// that group or others can access, and an empty secret. Trailing
-// whitespace, such as the newline an editor adds, is dropped.
+// readSecret reads the LiveKit API secret from path. It refuses anything
+// but a regular file, a file that group or others can access, and an
+// empty secret. Trailing whitespace, such as the newline an editor adds,
+// is dropped.
+//
+// The type check on the path comes first, because opening a named pipe
+// would block. The checks then repeat on the opened file, which must be
+// the same file the path named, and the secret is read from that file.
+// A file swapped in after the first check is refused rather than read.
 func readSecret(path string) (string, error) {
-	info, err := os.Stat(path)
+	named, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("stat LiveKit secret file: %w", err)
 	}
-	if mode := info.Mode().Perm(); mode&secretFileModeMask != 0 {
-		return "", fmt.Errorf("LiveKit secret file %s has mode %v; allow access for its owner only", path, mode)
+	if err := checkSecretFile(path, named); err != nil {
+		return "", err
 	}
-	content, err := os.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("open LiveKit secret file: %w", err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat opened LiveKit secret file: %w", err)
+	}
+	if !os.SameFile(named, opened) {
+		return "", fmt.Errorf("LiveKit secret file %s changed while it was opened", path)
+	}
+	if err := checkSecretFile(path, opened); err != nil {
+		return "", err
+	}
+	content, err := io.ReadAll(io.LimitReader(file, maxSecretFileBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read LiveKit secret file: %w", err)
+	}
+	if len(content) > maxSecretFileBytes {
+		return "", fmt.Errorf("LiveKit secret file %s holds more than %d bytes", path, maxSecretFileBytes)
 	}
 	secret := strings.TrimRight(string(content), " \t\r\n")
 	if secret == "" {
 		return "", fmt.Errorf("LiveKit secret file %s is empty", path)
 	}
 	return secret, nil
+}
+
+// checkSecretFile refuses a secret file that is not a regular file or
+// that group or others can access.
+func checkSecretFile(path string, info os.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("LiveKit secret file %s is not a regular file", path)
+	}
+	if mode := info.Mode().Perm(); mode&secretFileModeMask != 0 {
+		return fmt.Errorf("LiveKit secret file %s has mode %v; allow access for its owner only", path, mode)
+	}
+	return nil
 }
 
 // unsyncedClock reports no usable venue UTC. The service then refuses
