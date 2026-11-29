@@ -3,6 +3,7 @@ package admission
 import (
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestMemoryStoreRequestsPartitionByEvent(t *testing.T) {
@@ -68,5 +69,31 @@ func TestMemoryStoreAdmissionsAfterPagesInDeviceOrder(t *testing.T) {
 	}
 	if got := store.AdmissionsAfter("missing", "", 10); len(got) != 0 {
 		t.Fatalf("missing event returned %v", got)
+	}
+}
+
+func TestMemoryStoreEventsActiveAt(t *testing.T) {
+	store := NewMemoryStore()
+	start := time.Date(2026, 11, 20, 18, 0, 0, 0, time.UTC)
+	noGrace := time.Duration(0)
+	events := []Event{
+		{ID: "ended", Start: start, End: start.Add(time.Hour), Grace: &noGrace},
+		{ID: "in-grace", Start: start, End: start.Add(time.Hour)},
+		{ID: "future", Start: start.Add(24 * time.Hour), End: start.Add(25 * time.Hour), Grace: &noGrace},
+		{ID: "boundary", Start: start, End: start.Add(2 * time.Hour), Grace: &noGrace},
+	}
+	for _, event := range events {
+		store.PutEvent(event)
+	}
+	at := start.Add(2 * time.Hour)
+	got := store.EventsActiveAt(at)
+	want := []string{"boundary", "future", "in-grace"}
+	if len(got) != len(want) {
+		t.Fatalf("EventsActiveAt returned %d events, want %v", len(got), want)
+	}
+	for i, event := range got {
+		if event.ID != want[i] {
+			t.Fatalf("event %d = %s, want %s", i, event.ID, want[i])
+		}
 	}
 }

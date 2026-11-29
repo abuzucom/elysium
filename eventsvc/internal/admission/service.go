@@ -520,8 +520,37 @@ func (s *Service) removeChallenge(key string) {
 	s.eventChallenges[entry.eventID] = remaining
 }
 
-// consumeChallenge removes a challenge and reports whether it was valid
-// for the event. Any lookup consumes the challenge.
+// SweepEventIDs returns the events the expiry sweep loop sweeps now, in
+// identifier order: every event whose end plus grace lies within
+// ExpirySweepLinger of the latest possible venue time or later, and every
+// event that still has devices on its retry list. The linger keeps an
+// event in the sweep after its end, so the sweeps that remove its last
+// devices still run. The retry list keeps an event with owed removals in
+// the sweep however long ago it ended.
+func (s *Service) SweepEventIDs() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	venue := s.cfg.Clock.Now()
+	if !venue.usable() {
+		return nil, ErrVenueTimeUnavailable
+	}
+	selected := make(map[string]bool)
+	for _, event := range s.cfg.Store.EventsActiveAt(venue.latest().Add(-ExpirySweepLinger)) {
+		selected[event.ID] = true
+	}
+	for eventID, retry := range s.retryRemovals {
+		if len(retry) > 0 {
+			selected[eventID] = true
+		}
+	}
+	ids := make([]string, 0, len(selected))
+	for eventID := range selected {
+		ids = append(ids, eventID)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
 // maxRemovalsPerSweep bounds the room service calls of one
 // ExpireAdmissions call. The value is experimental (docs/backlog.md).
 const maxRemovalsPerSweep = 256
@@ -829,6 +858,8 @@ func (s *Service) markRoomRemoved(ended Admission) {
 	s.cfg.Store.PutAdmission(current)
 }
 
+// consumeChallenge removes a challenge and reports whether it was valid
+// for the event. Any lookup consumes the challenge.
 func (s *Service) consumeChallenge(eventID string, value []byte) bool {
 	// Generated challenges are exactly challengeBytes long. Rejecting any
 	// other length first bounds work on untrusted input.
