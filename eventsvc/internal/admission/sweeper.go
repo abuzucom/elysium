@@ -77,15 +77,25 @@ func (w *ExpirySweeper) SweepOnce(ctx context.Context) {
 // next, until ctx ends, and returns ctx.Err(). The wait follows the end of
 // a pass, so a slow room service still gets a full interval of rest.
 func (w *ExpirySweeper) Run(ctx context.Context) error {
-	timer := time.NewTimer(w.cfg.Interval)
-	defer timer.Stop()
 	for {
 		w.SweepOnce(ctx)
-		timer.Reset(w.cfg.Interval)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
+		// A fresh timer per wait carries no expiry left over from a long
+		// pass, so the full interval always follows the pass.
+		if err := waitInterval(ctx, w.cfg.Interval); err != nil {
+			return err
 		}
+	}
+}
+
+// waitInterval waits for d or until ctx ends, and returns ctx.Err() when
+// ctx ends first.
+func waitInterval(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }

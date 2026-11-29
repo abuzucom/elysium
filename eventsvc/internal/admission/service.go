@@ -520,8 +520,6 @@ func (s *Service) removeChallenge(key string) {
 	s.eventChallenges[entry.eventID] = remaining
 }
 
-// consumeChallenge removes a challenge and reports whether it was valid
-// for the event. Any lookup consumes the challenge.
 // SweepEventIDs returns the events the expiry sweep loop sweeps now, in
 // identifier order: every event whose end plus grace lies within
 // ExpirySweepLinger of the latest possible venue time or later, and every
@@ -860,6 +858,8 @@ func (s *Service) markRoomRemoved(ended Admission) {
 	s.cfg.Store.PutAdmission(current)
 }
 
+// consumeChallenge removes a challenge and reports whether it was valid
+// for the event. Any lookup consumes the challenge.
 func (s *Service) consumeChallenge(eventID string, value []byte) bool {
 	// Generated challenges are exactly challengeBytes long. Rejecting any
 	// other length first bounds work on untrusted input.
