@@ -200,3 +200,20 @@ func TestReadSecretRejectsOversizedFile(t *testing.T) {
 		t.Fatalf("readSecret refused a secret at the size bound: %v", err)
 	}
 }
+
+func TestRunRefusesDevSystemClockWithRemoteLiveKit(t *testing.T) {
+	secretFile := writeSecret(t, testSecret, 0o600)
+	for _, liveKitURL := range []string{"https://livekit.venue.example", "https://10.20.0.1:7880"} {
+		args := []string{
+			"-livekit-url", liveKitURL,
+			"-livekit-api-key", "test-key",
+			"-livekit-secret-file", secretFile,
+			"-dev-system-clock",
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := run(ctx, args, io.Discard); err == nil {
+			t.Fatalf("run accepted -dev-system-clock with LiveKit at %s", liveKitURL)
+		}
+	}
+}

@@ -302,6 +302,8 @@ These Gate 0 findings remain unverified.
   issuance and the sweep then refuse, and each sweep pass logs that
   venue time is not usable. `-dev-system-clock` treats the system clock
   as synchronized venue UTC for local testing only and logs a warning.
+  It refuses to start unless the LiveKit URL is on a loopback host, so a
+  dev process can never reach a venue's LiveKit.
 - Room service calls use a room admin token scoped to one room with a
   60-second lifetime. LiveKit checks it against the controller system
   clock. Each call times out after 10 seconds whatever the caller's

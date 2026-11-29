@@ -13,6 +13,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -55,7 +57,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.StringVar(&cfg.liveKitAPIKey, "livekit-api-key", "", "LiveKit API key (required)")
 	flags.StringVar(&cfg.secretFile, "livekit-secret-file", "", "file holding the LiveKit API secret, readable by its owner only (required)")
 	flags.DurationVar(&cfg.maxClockOffset, "max-clock-offset", defaultMaxClockOffset, "largest tolerated gap between the system clock and venue UTC")
-	flags.BoolVar(&cfg.devSystemClock, "dev-system-clock", false, "treat the system clock as synchronized venue UTC; local testing only")
+	flags.BoolVar(&cfg.devSystemClock, "dev-system-clock", false, "treat the system clock as synchronized venue UTC; local testing only, requires a loopback LiveKit URL")
 	if err := flags.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -76,7 +78,26 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	if len(missing) > 0 {
 		return config{}, fmt.Errorf("missing required flags: %s", strings.Join(missing, ", "))
 	}
+	// The dev clock must never reach a venue's LiveKit, so a deployment
+	// that sets it by mistake refuses to start.
+	if cfg.devSystemClock && !isLoopbackURL(cfg.liveKitURL) {
+		return config{}, errors.New("-dev-system-clock requires a LiveKit URL on a loopback host")
+	}
 	return cfg, nil
+}
+
+// isLoopbackURL reports whether rawURL names a host on this machine.
+func isLoopbackURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := parsed.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 // readSecret reads the LiveKit API secret from path. It refuses anything
