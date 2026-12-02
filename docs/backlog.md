@@ -290,8 +290,20 @@ These Gate 0 findings remain unverified.
   devices on its retry list. Without usable venue time it sweeps
   nothing that pass. Errors go to an `OnError` callback that the server
   wires to its logger. A removal owed beyond the 15-minute linger that did not fit the
-  retry list is not swept again. No server process starts the sweeper
-  yet; it arrives with the HTTP API increment.
+  retry list is not swept again.
+- `cmd/eventsvc` starts the service and the sweeper with an in-memory
+  store, logs sweep errors with `log/slog`, and stops on SIGINT or
+  SIGTERM. Flags give the LiveKit URL and API key. The API secret comes
+  from the file named by `-livekit-secret-file`, which only its owner
+  may read. `-max-clock-offset` defaults to 5 seconds. The HTTP API
+  arrives in a later increment, so the process holds no events yet.
+- Until the gateway venue time service has an adapter to `VenueClock`,
+  the process reports venue time as unsynchronized. Approval, token
+  issuance and the sweep then refuse, and each sweep pass logs that
+  venue time is not usable. `-dev-system-clock` treats the system clock
+  as synchronized venue UTC for local testing only and logs a warning.
+  It refuses to start unless the LiveKit URL is on a loopback host, so a
+  dev process can never reach a venue's LiveKit.
 - Room service calls use a room admin token scoped to one room with a
   60-second lifetime. LiveKit checks it against the controller system
   clock. Each call times out after 10 seconds whatever the caller's
