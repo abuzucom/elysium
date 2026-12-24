@@ -1,8 +1,9 @@
 # Hosted native build CI plan, 2026-11-14
 
 Status: Approved by the active human on 2026-11-14 with the resolved
-decisions below. No workflow exists yet. Each workflow and pinned tool
-version still gets confirmed when it lands.
+decisions below. Phase A runs in `.github/workflows/native-mobile.yml`
+and `.github/workflows/app.yml`. `docs/decisions.md` records the
+approved tool versions. Phase B and Phase C have no workflow yet.
 
 ## Goal
 
@@ -20,7 +21,7 @@ assumption that needs checking.
 | Runner | CPU | RAM | Storage | Source |
 | --- | --- | --- | --- | --- |
 | `ubuntu-24.04` (x64) | 4 vCPU | 16 GB | 14 GB | [source] |
-| `macos-15` (arm64) | 3 cores (M1) | 7 GB | 14 GB | [source] |
+| `macos-15` and `macos-26` (arm64) | 3 cores (M1) | 7 GB | 14 GB | [source] |
 | `macos-15-intel` | 4 vCPU | 14 GB | 14 GB | [source] |
 
 - One job may run at most 6 hours on a GitHub-hosted runner **[source]**.
@@ -77,14 +78,17 @@ storage or a self-hosted build machine.
 ### Phase A: native core and app shell on standard runners
 
 - Android job on `ubuntu-24.04`: build the C++ core (`native/`) with the
-  Android NDK for arm64-v8a and x86_64, and run its tests under an
-  x86_64 emulator or as host tests.
-- iOS job on `macos-15`: build the C++ core for iOS device and
-  simulator, and run its tests on the simulator.
-- Later in Phase A: a Flutter shell with native plugin stubs linked
-  against prebuilt, unpatched WebRTC.
-- Needs approval: Flutter SDK version, Android NDK version, Xcode
-  version, and the prebuilt WebRTC versions as dependencies.
+  Android NDK for arm64-v8a and x86_64. The job cross-compiles only.
+  Running the tests under an x86_64 emulator or as host tests remains
+  open.
+- iOS job on `macos-26` with Xcode 26.5: build the C++ core for iOS
+  device and simulator, and run its tests on the simulator.
+- Flutter shell in `app.yml`: checks, tests, an Android debug APK, and
+  an unsigned iOS simulator build with native bridge stubs and prebuilt,
+  unpatched WebRTC.
+- The Phase A mobile toolchain and Flutter app shell rows in
+  `docs/decisions.md` hold the approved Flutter, NDK, Xcode, and
+  prebuilt WebRTC versions.
 
 ### Phase B: patched libwebrtc artifacts
 
