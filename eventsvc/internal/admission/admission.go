@@ -90,6 +90,9 @@ var (
 	ErrClockOffset          = errors.New("controller system clock is too far from venue UTC")
 	ErrRemovalPending       = errors.New("room removal for this device is still in progress")
 	ErrAdmissionChanged     = errors.New("admission was replaced since it was selected")
+	// ErrRoomRemovalFailed marks a revocation that took effect while the
+	// room removal failed. The expiry sweep retries the removal.
+	ErrRoomRemovalFailed = errors.New("admission revoked, room removal failed")
 )
 
 // identifierPattern limits event and approver identifiers to characters
