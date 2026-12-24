@@ -1,9 +1,10 @@
 # Event service HTTP API contract, version 0
 
 Status: Draft for review, 2026-12-24. This draft carries no approval.
-No code implements it yet. The open decisions below need an answer from
-the active human before implementation starts (bootstrap sections 5
-and 6).
+No code implements it yet. The active human answered five design
+questions on 2026-12-24. The resolved decisions table below records
+the answers. The contract as a whole still needs approval (bootstrap
+section 5).
 
 ## Purpose
 
@@ -14,8 +15,9 @@ contract defines the smallest HTTP surface that lets a listener phone
 gain admission and join the event room.
 
 The contract adds no behavior to the approved event flow. Each endpoint
-maps to one existing service call. Invitation enrollment, staff sign-in,
-persistent storage, and retention stay out of scope.
+maps to one service call. The lookup route needs one new read call.
+Invitation enrollment, staff sign-in, persistent storage, and retention
+stay out of scope.
 
 ## Design rules
 
@@ -49,11 +51,15 @@ The process serves two listeners with separate route sets.
 
 | Listener | Reachable from | Routes | Transport |
 | --- | --- | --- | --- |
-| Listener API | VLAN 10 | Admission request, challenge, token | TLS 1.3. Plain HTTP only on a loopback address |
-| Staff API | See open decision 2 | Event creation, approval, revocation | See open decision 2 |
+| Listener API | VLAN 10 | Admission request, challenge, token | TLS 1.3 with a certificate from the private venue certificate authority. Plain HTTP only on a loopback address |
+| Staff API | The controller itself | Event creation, approval, lookup, revocation | Plain HTTP on a loopback address |
 
 A route never appears on both listeners. The listener API exposes no
 staff route, no debug route, and no event listing.
+
+The process refuses to start when the staff listen address is not a
+loopback address. The rule holds until the approved staff sign-in
+lands. No staff route reaches any network before then.
 
 ## Device keys and signatures
 
@@ -72,7 +78,10 @@ staff route, no debug route, and no event listing.
 | Challenge request | `elysium/challenge-request/v0` | event identifier, public key, nonce |
 | Challenge answer | `elysium/session-challenge/v0` | event identifier, challenge |
 
-An event identifier matches `^[A-Za-z0-9_-]{1,64}$`.
+An event identifier holds 32 lowercase hex characters. The service
+draws it from 16 random bytes at event creation. A guess therefore
+finds no event. A path with an identifier of any other shape returns
+`invalid_argument`.
 
 ## Listener API
 
@@ -130,6 +139,7 @@ receives a challenge. A nonce works once per device within 60 seconds.
 | `identity` | string | LiveKit identity. Equals the device identifier |
 | `valid_for_s` | integer | Length of the signed validity interval |
 | `refresh_after_s` | integer | Delay before the app refreshes |
+| `livekit_url` | string | Listener-facing LiveKit URL from venue configuration |
 
 Status 200. Any attempt consumes the challenge, including a failed one.
 The app requests a new challenge before each retry and each refresh.
@@ -139,6 +149,11 @@ clock offset bound. The app therefore schedules its refresh from
 `refresh_after_s` alone. It never compares token claims with the phone
 clock.
 
+`livekit_url` comes from a new flag, proposed as
+`-livekit-public-url`. It uses the `wss` scheme. Plain `ws` works only
+on a loopback host. The existing `-livekit-url` flag keeps naming the
+room service address.
+
 ## Staff API
 
 ### Create an event
@@ -147,15 +162,15 @@ clock.
 
 | Request field | Type | Rule |
 | --- | --- | --- |
-| `id` | string | Event identifier |
 | `start` | instant | Scheduled start |
 | `end` | instant | Scheduled end, after `start` |
 | `grace_s` | integer | Optional. 0 to 21600. Default 14400 |
 
-Status 201. The response repeats the stored event with the effective
-`grace_s`. An existing identifier returns `event_exists`. The event
-name, IANA zone, and list state from the event flow stay out of this
-increment, because the core does not hold those fields yet.
+Status 201. The response holds the new `id`, `start`, `end`, and the
+effective `grace_s`. The service draws the identifier. A request
+cannot choose it. The event name, IANA zone, and list state from the
+event flow stay out of this increment, because the core does not hold
+those fields yet.
 
 ### Approve an admission request
 
@@ -164,7 +179,7 @@ increment, because the core does not hold those fields yet.
 | Request field | Type | Rule |
 | --- | --- | --- |
 | `code` | string | Six digits from the listener phone |
-| `approver_id` | string | See open decision 2. Matches `^[A-Za-z0-9_-]{1,64}$` |
+| `approver_id` | string | Operator-supplied label, recorded as unverified. Matches `^[A-Za-z0-9_-]{1,64}$` |
 
 | Response field | Type | Meaning |
 | --- | --- | --- |
@@ -178,13 +193,35 @@ increment, because the core does not hold those fields yet.
 Status 201. Approval consumes the request. A second call with the same
 code returns `request_not_found`.
 
+### Look up an admission
+
+`GET /v0/events/{event_id}/admissions/{device_id}`
+
+The request has no body.
+
+| Response field | Type | Meaning |
+| --- | --- | --- |
+| `admission_id` | string | Current admission of the device for the event |
+| `device_id` | string | Admitted device |
+| `method` | string | `staff_approval` or `invitation` |
+| `approver_id` | string | Recorded approver |
+| `approved_at` | instant | Venue UTC at approval |
+| `valid_until` | instant | Venue UTC. Event end plus grace |
+| `revoked` | boolean | Whether a revocation ended the admission |
+| `room_removed` | boolean | Whether LiveKit removed the participant after the admission ended |
+| `removal_due` | boolean | Whether a failed expiry removal still waits for a retry |
+
+Status 200. A device without an admission for the event returns
+`no_admission` with status 404. The device identifier comes from the
+approval response or from the listener phone.
+
 ### Revoke an admission
 
 `POST /v0/events/{event_id}/admissions/{device_id}/revocation`
 
 | Request field | Type | Rule |
 | --- | --- | --- |
-| `admission_id` | string | Identifier from the approval response |
+| `admission_id` | string | Identifier from the approval or lookup response |
 
 | Response field | Type | Meaning |
 | --- | --- | --- |
@@ -214,7 +251,7 @@ An error response holds one object.
 | --- | --- | --- |
 | `invalid_argument` | 400 | Malformed body, field, identifier, key, nonce, or instant |
 | `bad_signature` | 403 | The device signature does not verify |
-| `no_admission` | 403 | The device holds no admission for the event. Status 404 on revocation |
+| `no_admission` | 403 | The device holds no admission for the event. Status 404 on the staff API |
 | `revoked` | 403 | The admission was revoked |
 | `admission_expired` | 403 | The admission window has ended |
 | `challenge_invalid` | 403 | The challenge is unknown, used, or expired |
@@ -225,7 +262,6 @@ An error response holds one object.
 | `challenge_replayed` | 409 | The device already used the nonce |
 | `removal_pending` | 409 | A room removal for the device is still owed |
 | `admission_changed` | 409 | The admission was replaced since it was selected |
-| `event_exists` | 409 | An event with this identifier exists |
 | `body_too_large` | 413 | The body exceeds 4096 bytes |
 | `unsupported_media_type` | 415 | The content type is not JSON |
 | `rate_limited` | 429 | Too many admission requests from this address |
@@ -245,10 +281,10 @@ On the listener API, only a holder of the device key learns
 `no_admission`, `revoked`, and `admission_expired`. The service
 verifies the signature before it reads the admission.
 
-Two core changes follow from this contract. `AddEvent` needs a distinct
-error for an existing identifier. It reports `invalid argument` today.
-`Revoke` needs a distinct error for a failed room removal. The HTTP
-layer then answers 202.
+Two core changes follow from this contract. `Revoke` needs a distinct
+error for a failed room removal. The HTTP layer then answers 202. The
+lookup route needs a read call that returns one admission under the
+service lock.
 
 ## Logging
 
@@ -272,50 +308,29 @@ when the implementation lands.
   may take 10.
 - `Retry-After` of 60 seconds on 429 responses.
 
-## Open decisions
+## Resolved decisions (2026-12-24)
 
-Each item blocks implementation of the part it names.
+The active human answered these questions on 2026-12-24.
 
-1. **Listener transport trust.** Phones must verify the venue
-   controller without WAN. LiveKit signaling needs the same answer.
-   - Option A: a private venue certificate authority. The app pins its
-     public key, delivered with the event invitation or a venue QR
-     code. Works offline. Needs a pin delivery and rotation procedure.
-   - Option B: a public certificate for a DNS name that resolves to the
-     controller's private address. No pinning. Renewal needs WAN and a
-     DNS challenge.
-   - Recommendation: option A. It matches the pinned broadcaster
-     certificates and keeps the venue independent of WAN.
-2. **Staff API protection before staff sign-in exists.** The approved
-   passkey and Argon2id sign-in is a later increment.
-   - Option A: serve the staff API on a loopback address only. The
-     technical operator calls it on the controller. `approver_id` is an
-     operator-supplied label, recorded as unverified.
-   - Option B: a static operator token from an owner-only file, sent as
-     a bearer token over TLS on VLAN 40.
-   - Option C: hold the staff API until staff sign-in lands.
-   - Recommendation: option A. It adds no credential and exposes no
-     staff route to any network.
-3. **LiveKit URL discovery.** The token response does not tell the app
-   where LiveKit listens. The existing `-livekit-url` flag names the
-   room service address. That address may be loopback.
-   - Option A: a new flag holds the listener-facing LiveKit URL. The
-     token response returns it as `livekit_url`.
-   - Option B: the app receives the URL with the event invitation.
-   - Recommendation: option A. One venue setting then drives every
-     phone.
-4. **Event existence probing.** The challenge route answers
-   `unknown_event` before any budget applies. A phone on VLAN 10 can
-   test event identifiers without limit.
-   - Option A: require unguessable event identifiers, for example 128
-     random bits.
-   - Option B: add a per-address request budget in the HTTP layer.
-   - Recommendation: option A now. Option B needs new abuse limits and
-     a design amendment.
-5. **Admission lookup for revocation.** Staff need the `admission_id`
-   from the approval response to revoke. No route returns it later. A
-   lookup route needs a new read call in the core. This draft defers
-   it.
+| Topic | Decision |
+| --- | --- |
+| Listener transport trust | A private venue certificate authority issues the listener API certificate. The app pins the authority's public key. LiveKit signaling uses the same authority |
+| Staff API protection | Loopback only until staff sign-in lands. `approver_id` stays an unverified operator label |
+| LiveKit URL discovery | A new flag holds the listener-facing LiveKit URL. The token response returns it as `livekit_url` |
+| Event existence probing | Event identifiers carry 128 random bits. The service draws each identifier |
+| Admission lookup | Version 0 includes a staff lookup route for one event and device |
+
+## Remaining open items
+
+None of these blocks the first implementation increment on a loopback
+test setup. Each needs an answer before a venue deployment.
+
+- Pin delivery, rotation, and key custody for the venue certificate
+  authority.
+- Delivery of the event identifier and the listener API address to the
+  phone, for example in the invitation or a venue QR code.
+- Log retention for device identifiers and source addresses.
+- Replacement of the loopback rule once staff sign-in lands.
 
 ## Dependencies
 
