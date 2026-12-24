@@ -4,9 +4,9 @@ Status: Approved v0 by the active human on 2026-11-14 with the resolved
 decisions below. Any change to these invitation and authorization
 contracts requires new approval (bootstrap section 5). Amendment A1
 (2026-11-18) changes the challenge request in flow 3 and the abuse
-limits. It takes effect when the active human approves its pull
-request. Amendment A2 (2026-11-18) shortens the listener token lifetime
-to 10 minutes. It takes effect the same way.
+limits. Its pull request merged on 2026-11-18. Amendment A2
+(2026-11-18) shortens the listener token lifetime to 10 minutes. Its
+pull request merged on 2026-11-26. Both amendments are in effect.
 
 ## Purpose
 
