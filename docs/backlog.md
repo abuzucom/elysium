@@ -38,11 +38,27 @@ experimental until a human approves them. Approved choices live in
   packets. Both live as package constants.
 - SRTP protection profile order: AEAD_AES_128_GCM first, then
   AES128_CM_HMAC_SHA1_80 as a fallback for constrained broadcasters.
-- Handshake slot exhaustion. Any address can hold one of the limited
-  source slots until the handshake timeout. Rate limiting and network
-  segmentation (VLAN 20) remain open.
+- Handshake slot exhaustion. Any address that sends a ClientHello can
+  hold one of the limited source slots until the handshake timeout.
+  Rate limiting and network segmentation (VLAN 20) remain open.
+- Only a ClientHello in epoch zero opens a peer. Any other DTLS record
+  from an unknown address takes no slot. A source answers a gateway
+  close with an encrypted alert. Before this rule, that alert held a
+  slot until the handshake timeout.
 - SRTCP from sources is dropped. Sender reports and feedback handling
   remain open.
+- Idle timeout. A session with no authenticated RTP for the configured
+  time closes and frees its source slot. The `ingest` package takes it
+  as caller configuration. Zero turns it off, and existing callers stay
+  unchanged. The approved gateway process default is 5 seconds
+  (`docs/decisions.md`).
+- Only RTP that passes SRTP authentication counts as activity. RTP
+  with a spoofed source address cannot hold a slot.
+- A source that completes the handshake and never sends RTP also goes
+  idle. `Session.EndedIdle` tells an idle close from a clean close.
+- A session that waits unaccepted still holds its place in the accept
+  queue after an idle close. A process that always accepts is not
+  affected.
 
 ## Gateway publishing (Gate 1 step 2 findings)
 
