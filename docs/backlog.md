@@ -259,6 +259,13 @@ These Gate 0 findings remain unverified.
   so approval of a device waits with `ErrRemovalPending` while a
   removal call for it runs, from `Revoke` or the sweep. The request
   stays open, and staff approve it once the call ends.
+- A `Revoke` whose room removal fails returns an error that matches
+  `ErrRoomRemovalFailed` and wraps the cause. The admission stays
+  revoked. Every other `Revoke` error means nothing was revoked. The
+  HTTP layer answers 202 for it (`docs/contracts/event-api-v0.md`).
+- `LookupAdmission` returns a device's current admission for an event
+  under the service lock. A replacement hides the admission it
+  replaced. The staff lookup route reads it.
 - A failed expiry removal is recorded on the admission (`RemovalDue`).
   Like a failed revocation removal, it holds approval of the device
   back with `ErrRemovalPending` until a removal succeeds, even if the
