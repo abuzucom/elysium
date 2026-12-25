@@ -117,6 +117,26 @@ experimental until a human approves them. Approved choices live in
   between. A source that sends at once can lose its first packets.
 - The gateway forwards abs-capture-time from the source unchanged. It
   maps nothing to venue time yet, so D-010 stays open.
+- `gateway/cmd/testsource` is a test-only source. It sends one numbered
+  filler packet per 10 ms over DTLS-SRTP, with abs-capture-time from
+  the system clock on request. The payloads are not encoded Opus. A
+  listener cannot decode them.
+- The test source pins the gateway by the fingerprint from the gateway
+  start line. It exits with an error when the gateway ends its
+  session, for example after a takeover. It does not reconnect.
+- A source learns about the end of its session from the DTLS close
+  alert. A gateway process that dies sends none. The source then keeps
+  sending into nothing. Detection of a dead gateway remains open.
+- The DTLS library marks a connection closed before it writes the
+  close alert. The gateway holds the datagram path open until that
+  write is done. About one close in ten lost its alert before.
+- Measured with LiveKit v1.13.11 on loopback and both built programs:
+  a listener hears 200 of 200 packets with payloads unchanged. After a
+  takeover, the listener hears the new source in order. LiveKit
+  forwards the packets despite the jump in sequence numbers.
+- abs-capture-time carries 32 bits of NTP seconds. They wrap on
+  2036-02-07. `rtptime.EncodeNTPTime` wraps with them. A receiver must
+  resolve the era from its own clock.
 - A DJ-computer source program and its Opus encoder remain open.
 
 ## Venue time and sample mapping (experimental configuration)
