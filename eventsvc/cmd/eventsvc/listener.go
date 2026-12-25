@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -11,10 +12,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/abuzucom/elysium/eventsvc/internal/admission"
 	"github.com/abuzucom/elysium/eventsvc/internal/httpapi"
 )
 
-// Listener API server limits from docs/contracts/event-api-v0.md. The
+// Server limits for both APIs from docs/contracts/event-api-v0.md. The
 // values are experimental (docs/backlog.md).
 const (
 	listenerHeaderTimeout  = 5 * time.Second
@@ -32,6 +34,24 @@ var (
 	tlsCertFileRule = fileRule{label: "listener TLS certificate file", limit: maxTLSFileBytes}
 	tlsKeyFileRule  = fileRule{label: "listener TLS key file", forbidden: secretFileModeMask, limit: maxTLSFileBytes}
 )
+
+// Names of the two APIs in log lines and error messages.
+const (
+	listenerAPIName = "listener API"
+	staffAPIName    = "staff API"
+)
+
+// validateStaffFlag checks the staff API address. The bound address
+// decides later whether it is loopback.
+func validateStaffFlag(cfg config) error {
+	if cfg.staffAddr == "" {
+		return nil
+	}
+	if _, _, err := net.SplitHostPort(cfg.staffAddr); err != nil {
+		return fmt.Errorf("-staff-addr must be host:port: %w", err)
+	}
+	return nil
+}
 
 // validateListenerFlags checks that the listener API flags fit together.
 // The bound address decides later whether plain HTTP is acceptable.
@@ -61,24 +81,68 @@ func validateListenerFlags(cfg config) error {
 // of the log. Each line becomes one fixed message.
 type connectionErrorLog struct {
 	logger *slog.Logger
+	// message is the fixed line, for example "listener API connection
+	// error".
+	message string
 }
 
 func (l connectionErrorLog) Write(line []byte) (int, error) {
-	l.logger.Warn("listener API connection error")
+	l.logger.Warn(l.message)
 	return len(line), nil
 }
 
-// listenerServer serves the listener API on one bound address.
-type listenerServer struct {
+// apiServer serves one API on one bound address.
+type apiServer struct {
+	// name labels the API in log lines and error messages.
+	name     string
 	server   *http.Server
 	listener net.Listener
 	logger   *slog.Logger
 	usesTLS  bool
 }
 
+// newAPIServer wraps a handler and a bound listener with the server
+// limits from the contract.
+func newAPIServer(name string, handler http.Handler, listener net.Listener, usesTLS bool, logger *slog.Logger) *apiServer {
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: listenerHeaderTimeout,
+		ReadTimeout:       listenerRequestTimeout,
+		WriteTimeout:      listenerRequestTimeout,
+		MaxHeaderBytes:    listenerMaxHeaderBytes,
+		ErrorLog:          log.New(connectionErrorLog{logger: logger, message: name + " connection error"}, "", 0),
+	}
+	return &apiServer{name: name, server: server, listener: listener, logger: logger, usesTLS: usesTLS}
+}
+
+// newStaffServer builds the staff API and binds its address. The staff
+// API performs no authentication yet, so it refuses any address that is
+// not loopback. The rule holds until the approved staff sign-in lands.
+func newStaffServer(cfg config, service httpapi.StaffService, logger *slog.Logger) (*apiServer, error) {
+	handler, err := httpapi.NewStaffHandler(httpapi.StaffConfig{
+		Service: service,
+		Random:  rand.Reader,
+		Logger:  logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	listener, err := net.Listen("tcp", cfg.staffAddr)
+	if err != nil {
+		return nil, fmt.Errorf("bind staff API: %w", err)
+	}
+	if !isLoopbackListener(listener) {
+		// A failed close leaves nothing to recover. The refusal below
+		// already stops the process.
+		_ = listener.Close()
+		return nil, fmt.Errorf("staff API on %s must bind a loopback address until staff sign-in lands", cfg.staffAddr)
+	}
+	return newAPIServer(staffAPIName, handler, listener, false, logger), nil
+}
+
 // newListenerServer builds the listener API and binds its address. It
 // refuses plain HTTP on any address that is not loopback.
-func newListenerServer(cfg config, service httpapi.ListenerService, logger *slog.Logger) (*listenerServer, error) {
+func newListenerServer(cfg config, service httpapi.ListenerService, logger *slog.Logger) (*apiServer, error) {
 	handler, err := httpapi.NewListenerHandler(httpapi.ListenerConfig{
 		Service:    service,
 		LiveKitURL: cfg.liveKitPublicURL,
@@ -105,15 +169,7 @@ func newListenerServer(cfg config, service httpapi.ListenerService, logger *slog
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
 	}
-	server := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: listenerHeaderTimeout,
-		ReadTimeout:       listenerRequestTimeout,
-		WriteTimeout:      listenerRequestTimeout,
-		MaxHeaderBytes:    listenerMaxHeaderBytes,
-		ErrorLog:          log.New(connectionErrorLog{logger: logger}, "", 0),
-	}
-	return &listenerServer{server: server, listener: listener, logger: logger, usesTLS: tlsConfig != nil}, nil
+	return newAPIServer(listenerAPIName, handler, listener, tlsConfig != nil, logger), nil
 }
 
 // loadListenerTLS returns the TLS configuration from the certificate and
@@ -146,19 +202,19 @@ func isLoopbackListener(listener net.Listener) bool {
 }
 
 // addr returns the bound host:port.
-func (s *listenerServer) addr() string {
+func (s *apiServer) addr() string {
 	return s.listener.Addr().String()
 }
 
 // run serves until ctx ends, then lets open requests finish within
 // listenerShutdownTimeout. It returns nil on a clean shutdown.
-func (s *listenerServer) run(ctx context.Context) error {
-	s.logger.Info("listener API started", "addr", s.addr(), "tls", s.usesTLS)
+func (s *apiServer) run(ctx context.Context) error {
+	s.logger.Info(s.name+" started", "addr", s.addr(), "tls", s.usesTLS)
 	served := make(chan error, 1)
 	go func() { served <- s.server.Serve(s.listener) }()
 	select {
 	case err := <-served:
-		return fmt.Errorf("listener API stopped: %w", err)
+		return fmt.Errorf("%s stopped: %w", s.name, err)
 	case <-ctx.Done():
 	}
 	// The parent context has ended, so the shutdown needs its own.
@@ -166,11 +222,42 @@ func (s *listenerServer) run(ctx context.Context) error {
 	defer cancel()
 	shutdownErr := s.server.Shutdown(shutdownCtx)
 	if serveErr := <-served; !errors.Is(serveErr, http.ErrServerClosed) {
-		return errors.Join(shutdownErr, fmt.Errorf("listener API stopped: %w", serveErr))
+		return errors.Join(shutdownErr, fmt.Errorf("%s stopped: %w", s.name, serveErr))
 	}
 	if shutdownErr != nil {
-		return fmt.Errorf("shut down listener API: %w", shutdownErr)
+		return fmt.Errorf("shut down %s: %w", s.name, shutdownErr)
 	}
-	s.logger.Info("listener API stopped")
+	s.logger.Info(s.name + " stopped")
 	return nil
+}
+
+// newServers builds every API the configuration turns on. When one
+// fails to start, it releases the addresses already bound.
+func newServers(cfg config, service *admission.Service, logger *slog.Logger) ([]*apiServer, error) {
+	servers := make([]*apiServer, 0, 2)
+	if cfg.listenerAddr != "" {
+		server, err := newListenerServer(cfg, service, logger)
+		if err != nil {
+			return nil, err
+		}
+		servers = append(servers, server)
+	}
+	if cfg.staffAddr != "" {
+		server, err := newStaffServer(cfg, service, logger)
+		if err != nil {
+			closeServers(servers)
+			return nil, err
+		}
+		servers = append(servers, server)
+	}
+	return servers, nil
+}
+
+// closeServers releases the bound addresses of servers that never ran.
+func closeServers(servers []*apiServer) {
+	for _, server := range servers {
+		// The process is about to exit with the start error. A failed
+		// close adds nothing to it.
+		_ = server.listener.Close()
+	}
 }

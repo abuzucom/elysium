@@ -1,7 +1,7 @@
 // Command eventsvc runs the event service on the venue controller. It
-// builds the admission service, runs the expiry sweeper, and serves the
-// listener API when -listener-addr is set. The staff API arrives in a
-// later increment, so the process holds no events yet.
+// builds the admission service and runs the expiry sweeper. It serves
+// the listener API when -listener-addr is set and the staff API when
+// -staff-addr is set. Events live in memory and end with the process.
 package main
 
 import (
@@ -52,6 +52,9 @@ type config struct {
 	// liveKitPublicURL is the LiveKit URL the listener API hands to
 	// phones. liveKitURL names the room service and may be loopback.
 	liveKitPublicURL string
+	// staffAddr is the staff API address. Empty runs no staff API. The
+	// address must be loopback until staff sign-in lands.
+	staffAddr string
 }
 
 // parseConfig reads the flags. The LiveKit API secret is never a flag; it
@@ -70,6 +73,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.StringVar(&cfg.listenerTLSCertFile, "listener-tls-cert-file", "", "PEM certificate chain of the listener API; required unless -listener-addr is a loopback address")
 	flags.StringVar(&cfg.listenerTLSKeyFile, "listener-tls-key-file", "", "PEM private key of the listener API, readable by its owner only")
 	flags.StringVar(&cfg.liveKitPublicURL, "livekit-public-url", "", "LiveKit URL the listener API returns to phones: wss, or ws on a loopback host (required with -listener-addr)")
+	flags.StringVar(&cfg.staffAddr, "staff-addr", "", "host:port of the staff API on a loopback address; empty runs no staff API")
 	if err := flags.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -96,6 +100,9 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 		return config{}, errors.New("-dev-system-clock requires a LiveKit URL on a loopback host")
 	}
 	if err := validateListenerFlags(cfg); err != nil {
+		return config{}, err
+	}
+	if err := validateStaffFlag(cfg); err != nil {
 		return config{}, err
 	}
 	return cfg, nil
@@ -269,39 +276,38 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var listenerAPI *listenerServer
-	if cfg.listenerAddr != "" {
-		listenerAPI, err = newListenerServer(cfg, service, logger)
-		if err != nil {
-			return err
-		}
+	servers, err := newServers(cfg, service, logger)
+	if err != nil {
+		return err
 	}
 	logger.Info("event service started", "sweep_interval", admission.ExpirySweepInterval)
-	if err := runUntilDone(ctx, sweeper, listenerAPI); err != nil {
+	if err := runUntilDone(ctx, sweeper, servers); err != nil {
 		return err
 	}
 	logger.Info("event service stopped")
 	return nil
 }
 
-// runUntilDone runs the sweeper and, when present, the listener API
-// until ctx ends. A listener that fails stops the sweeper too, so the
-// process exits instead of running without its API.
-func runUntilDone(ctx context.Context, sweeper *admission.ExpirySweeper, listenerAPI *listenerServer) error {
-	if listenerAPI == nil {
-		return ignoreCancellation(sweeper.Run(ctx))
-	}
+// runUntilDone runs the sweeper and every API server until ctx ends. A
+// server that fails stops the others and the sweeper, so the process
+// exits instead of running without one of its APIs.
+func runUntilDone(ctx context.Context, sweeper *admission.ExpirySweeper, servers []*apiServer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	listenerDone := make(chan error, 1)
-	go func() {
-		err := listenerAPI.run(ctx)
-		cancel()
-		listenerDone <- err
-	}()
-	sweepErr := ignoreCancellation(sweeper.Run(ctx))
+	serverDone := make(chan error, len(servers))
+	for _, server := range servers {
+		go func() {
+			err := server.run(ctx)
+			cancel()
+			serverDone <- err
+		}()
+	}
+	errs := []error{ignoreCancellation(sweeper.Run(ctx))}
 	cancel()
-	return errors.Join(sweepErr, <-listenerDone)
+	for range servers {
+		errs = append(errs, <-serverDone)
+	}
+	return errors.Join(errs...)
 }
 
 // ignoreCancellation drops the error a clean shutdown produces.

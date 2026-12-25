@@ -303,7 +303,7 @@ These Gate 0 findings remain unverified.
   SIGTERM. Flags give the LiveKit URL and API key. The API secret comes
   from the file named by `-livekit-secret-file`, which only its owner
   may read. `-max-clock-offset` defaults to 5 seconds. The staff API
-  arrives in a later increment, so the process holds no events yet.
+  creates events. Events live in memory and end with the process.
 - Until the gateway venue time service has an adapter to `VenueClock`,
   the process reports venue time as unsynchronized. Approval, token
   issuance and the sweep then refuse, and each sweep pass logs that
@@ -320,14 +320,13 @@ These Gate 0 findings remain unverified.
   and a wrong secret returns unauthenticated.
 - Token issuance accepts only a usable venue estimate. The gateway
   `venuetime` service needs an adapter to the `VenueClock` interface.
-- Open in later increments: the staff API, invitation enrollment with
-  email codes, staff sign-in, persistent storage, and retention.
+- Open in later increments: invitation enrollment with email codes,
+  staff sign-in, persistent storage, and retention.
 
 ## Event service HTTP API (experimental configuration and findings)
 
 - `docs/contracts/event-api-v0.md` is the approved contract. The
-  listener API exists in `eventsvc/internal/httpapi`. The staff API
-  remains open.
+  listener API and the staff API exist in `eventsvc/internal/httpapi`.
 - Request bodies hold at most 4096 bytes. Request headers hold at most
   8192 bytes. Go adds 4096 bytes of slack to the header limit.
 - The header read timeout is 5 seconds. The read and write timeouts
@@ -351,6 +350,21 @@ These Gate 0 findings remain unverified.
   The cause of a failed handshake therefore stays out of the log.
 - A handler panic becomes an `internal` response. The log records the
   route pattern and the panic value without the peer address.
+- `-staff-addr` starts the staff API over plain HTTP. The process
+  refuses to start when the bound address is not loopback. The staff
+  API performs no authentication until staff sign-in lands.
+  `approver_id` stays an unverified operator label.
+- The staff API draws each event identifier from 16 random bytes. An
+  identifier collision would read as `invalid_argument`. The chance is
+  negligible.
+- A revocation keeps running when the staff client disconnects. The
+  room call stays bounded by its own 10-second timeout.
+- A revocation whose room removal failed answers 202. The log records
+  the cause with the route pattern.
+- The expiry sweep logs the event identifier with each failure. Event
+  identifiers are now unguessable by design. Whether the controller
+  log may hold them needs the same retention decision as device
+  identifiers.
 
 ## Calendar and scheduling
 
