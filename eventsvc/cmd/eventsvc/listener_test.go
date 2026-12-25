@@ -88,7 +88,7 @@ func writeTLSFiles(t *testing.T, keyMode os.FileMode) (certFile, keyFile string,
 
 // startListener builds the service and the listener API server from
 // args, runs the server, and stops it when the test ends.
-func startListener(t *testing.T, args []string) (*listenerServer, *syncBuffer) {
+func startListener(t *testing.T, args []string) (*apiServer, *syncBuffer) {
 	t.Helper()
 	logs := newSyncBuffer()
 	logger := slog.New(slog.NewTextHandler(logs, nil))

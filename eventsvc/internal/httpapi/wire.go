@@ -53,6 +53,35 @@ func (b *binary) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// instant is a UTC instant that travels as RFC 3339 with the Z suffix.
+// The zero value marks a field the request left out.
+type instant struct {
+	value time.Time
+}
+
+// MarshalJSON writes the instant in UTC with the Z suffix.
+func (i instant) MarshalJSON() ([]byte, error) {
+	return json.Marshal(i.value.UTC().Format(time.RFC3339Nano))
+}
+
+// UnmarshalJSON accepts only the Z suffix. Another offset or a value
+// without a zone is ambiguous on a service boundary.
+func (i *instant) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	if !strings.HasSuffix(text, "Z") {
+		return errors.New("instant needs the Z suffix")
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		return err
+	}
+	i.value = parsed.UTC()
+	return nil
+}
+
 // failure is one error response. The code is part of the contract. The
 // message is fixed text and never echoes request data.
 type failure struct {
@@ -91,6 +120,22 @@ var (
 	}
 )
 
+// Failures both APIs share.
+var (
+	failUnknownEvent = failure{
+		status: http.StatusNotFound, code: "unknown_event",
+		message: "No such event.",
+	}
+	failAdmissionExpired = failure{
+		status: http.StatusForbidden, code: "admission_expired",
+		message: "The admission window has ended.",
+	}
+	failVenueTimeUnavailable = failure{
+		status: http.StatusServiceUnavailable, code: "venue_time_unavailable",
+		message: "Venue time is not usable for this decision.",
+	}
+)
+
 // failureRule maps one admission error to its response.
 type failureRule struct {
 	match   error
@@ -113,18 +158,12 @@ var listenerFailures = []failureRule{
 		status: http.StatusForbidden, code: "revoked",
 		message: "The admission was revoked.",
 	}},
-	{admission.ErrAdmissionExpired, failure{
-		status: http.StatusForbidden, code: "admission_expired",
-		message: "The admission window has ended.",
-	}},
+	{admission.ErrAdmissionExpired, failAdmissionExpired},
 	{admission.ErrChallengeInvalid, failure{
 		status: http.StatusForbidden, code: "challenge_invalid",
 		message: "The challenge is unknown, used, or expired.",
 	}},
-	{admission.ErrUnknownEvent, failure{
-		status: http.StatusNotFound, code: "unknown_event",
-		message: "No such event.",
-	}},
+	{admission.ErrUnknownEvent, failUnknownEvent},
 	{admission.ErrChallengeReplayed, failure{
 		status: http.StatusConflict, code: "challenge_replayed",
 		message: "The device already used this nonce.",
@@ -156,20 +195,51 @@ var listenerFailures = []failureRule{
 		status: http.StatusServiceUnavailable, code: "code_space_exhausted",
 		message: "No unique confirmation code was available.",
 	}},
-	{admission.ErrVenueTimeUnavailable, failure{
-		status: http.StatusServiceUnavailable, code: "venue_time_unavailable",
-		message: "Venue time is not usable for this decision.",
-	}},
+	{admission.ErrVenueTimeUnavailable, failVenueTimeUnavailable},
 	{admission.ErrClockOffset, failure{
 		status: http.StatusServiceUnavailable, code: "clock_offset",
 		message: "The controller system clock is too far from venue time.",
 	}},
 }
 
-// listenerFailure returns the response for an admission error. An error
-// the contract does not name becomes an internal failure with no detail.
-func listenerFailure(err error) failure {
-	for _, rule := range listenerFailures {
+// staffFailures holds every admission error the staff routes can
+// return. A missing admission is 404 here. The listener API answers 403,
+// because there the caller names its own device.
+var staffFailures = []failureRule{
+	{admission.ErrInvalidArgument, failInvalidArgument},
+	{admission.ErrUnknownEvent, failUnknownEvent},
+	{admission.ErrRequestNotFound, failure{
+		status: http.StatusNotFound, code: "request_not_found",
+		message: "No open request matches the code.",
+	}},
+	{admission.ErrNoAdmission, failure{
+		status: http.StatusNotFound, code: "no_admission",
+		message: "The device holds no admission for this event.",
+	}},
+	{admission.ErrAdmissionExpired, failAdmissionExpired},
+	{admission.ErrRemovalPending, failure{
+		status: http.StatusConflict, code: "removal_pending",
+		message: "A room removal for the device is still owed.",
+	}},
+	{admission.ErrAdmissionChanged, failure{
+		status: http.StatusConflict, code: "admission_changed",
+		message: "The admission was replaced since it was selected.",
+	}},
+	{admission.ErrVenueTimeUnavailable, failVenueTimeUnavailable},
+}
+
+// listenerFailure returns the listener API response for an admission
+// error.
+func listenerFailure(err error) failure { return matchFailure(listenerFailures, err) }
+
+// staffFailure returns the staff API response for an admission error.
+func staffFailure(err error) failure { return matchFailure(staffFailures, err) }
+
+// matchFailure returns the response of the first rule the error matches.
+// An error the contract does not name becomes an internal failure with
+// no detail.
+func matchFailure(rules []failureRule, err error) failure {
+	for _, rule := range rules {
 		if errors.Is(err, rule.match) {
 			return rule.failure
 		}
