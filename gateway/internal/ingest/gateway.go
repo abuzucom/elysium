@@ -298,6 +298,7 @@ func (g *Gateway) newSession(peer *gatewayPeer, conn *dtls.Conn) (*Session, erro
 		srtp:        contexts.remote,
 		packets:     make(chan *rtp.Packet, g.cfg.QueuePackets),
 		done:        make(chan struct{}),
+		closeConn:   conn.Close,
 	}, nil
 }
 
@@ -346,12 +347,31 @@ type Session struct {
 	idleTimeout time.Duration
 	endedIdle   atomic.Bool
 
+	// closeConn closes the DTLS conn of the session. endOnce guards the
+	// one close that Close performs.
+	closeConn func() error
+	endOnce   sync.Once
+	endErr    error
+
 	closeOnce sync.Once
 	done      chan struct{}
 }
 
 // SourceFingerprint returns the pinned fingerprint the source presented.
 func (s *Session) SourceFingerprint() Fingerprint { return s.fingerprint }
+
+// Close ends the session from the gateway side and frees its source
+// slot. The source receives a DTLS close. Queued packets stay readable.
+// The slot is free once ReadRTP reports ErrClosed. Close is safe to call
+// more than once and after the session ended by itself.
+func (s *Session) Close() error {
+	s.endOnce.Do(func() {
+		// Closing the conn ends drainDTLS, and servePeer then frees the
+		// slot and marks the session closed.
+		s.endErr = ignoreClosed(s.closeConn())
+	})
+	return s.endErr
+}
 
 // EndedIdle reports whether the idle timeout closed the session. It
 // stays false when the source closed the session or the gateway shut
