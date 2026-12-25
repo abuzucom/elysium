@@ -17,8 +17,8 @@ import (
 
 // GatewayConfig configures the ingest listener.
 //
-// HandshakeTimeout, MaxSources, and QueuePackets are experimental values
-// with no defaults. See docs/backlog.md.
+// HandshakeTimeout, MaxSources, QueuePackets, and IdleTimeout are
+// experimental values with no defaults. See docs/backlog.md.
 type GatewayConfig struct {
 	// Certificate authenticates the gateway to sources.
 	Certificate tls.Certificate
@@ -32,6 +32,11 @@ type GatewayConfig struct {
 	// QueuePackets bounds decrypted RTP packets buffered per session.
 	// The gateway drops and counts packets beyond this bound.
 	QueuePackets int
+	// IdleTimeout closes a session that receives no authenticated RTP
+	// for this long, and frees its source slot. A source that crashes
+	// sends no DTLS close, so without it the session and its slot stay
+	// until the gateway closes. Zero turns the timeout off.
+	IdleTimeout time.Duration
 }
 
 func (cfg GatewayConfig) validate() error {
@@ -46,6 +51,8 @@ func (cfg GatewayConfig) validate() error {
 		return fmt.Errorf("%w: max sources must be positive", ErrInvalidConfig)
 	case cfg.QueuePackets <= 0:
 		return fmt.Errorf("%w: queue packets must be positive", ErrInvalidConfig)
+	case cfg.IdleTimeout < 0:
+		return fmt.Errorf("%w: idle timeout must not be negative", ErrInvalidConfig)
 	}
 	return nil
 }
@@ -176,7 +183,9 @@ func (g *Gateway) dispatch(datagram []byte, remote *net.UDPAddr) {
 func (g *Gateway) dispatchDTLS(datagram []byte, remote *net.UDPAddr) {
 	g.mu.Lock()
 	peer, ok := g.peers[remote.String()]
-	if !ok {
+	// Only a ClientHello opens a peer. Other records from an unknown
+	// address take no source slot.
+	if !ok && startsHandshake(datagram) {
 		peer = g.addPeerLocked(remote)
 	}
 	g.mu.Unlock()
@@ -246,6 +255,9 @@ func (g *Gateway) servePeer(peer *gatewayPeer) {
 	if err != nil {
 		return
 	}
+	// The watch starts before the read loop can see the session, so the
+	// lock below orders its fields ahead of the first packet.
+	defer g.watchIdle(session, conn)()
 	g.mu.Lock()
 	peer.session = session
 	g.mu.Unlock()
@@ -289,6 +301,24 @@ func (g *Gateway) newSession(peer *gatewayPeer, conn *dtls.Conn) (*Session, erro
 	}, nil
 }
 
+// watchIdle closes the session's DTLS conn when no authenticated RTP
+// arrives within the idle timeout. The close ends drainDTLS, and
+// servePeer then frees the source slot. The returned function stops the
+// watch.
+func (g *Gateway) watchIdle(session *Session, conn *dtls.Conn) func() {
+	if g.cfg.IdleTimeout <= 0 {
+		return func() {}
+	}
+	session.idleTimeout = g.cfg.IdleTimeout
+	session.idle = time.AfterFunc(g.cfg.IdleTimeout, func() {
+		session.endedIdle.Store(true)
+		// servePeer closes the conn again on its way out. A close error
+		// here changes nothing, because the session ends either way.
+		_ = conn.Close()
+	})
+	return func() { session.idle.Stop() }
+}
+
 // drainDTLS reads post-handshake DTLS records so alerts and close_notify
 // take effect. It returns when the peer closes or the conn fails.
 func drainDTLS(conn *dtls.Conn) {
@@ -309,12 +339,24 @@ type Session struct {
 	packets chan *rtp.Packet
 	dropped atomic.Uint64
 
+	// idle fires when no authenticated RTP arrives within idleTimeout.
+	// It stays nil when the gateway sets no idle timeout. Both fields
+	// are set before the read loop can see the session.
+	idle        *time.Timer
+	idleTimeout time.Duration
+	endedIdle   atomic.Bool
+
 	closeOnce sync.Once
 	done      chan struct{}
 }
 
 // SourceFingerprint returns the pinned fingerprint the source presented.
 func (s *Session) SourceFingerprint() Fingerprint { return s.fingerprint }
+
+// EndedIdle reports whether the idle timeout closed the session. It
+// stays false when the source closed the session or the gateway shut
+// down.
+func (s *Session) EndedIdle() bool { return s.endedIdle.Load() }
 
 // RemoteAddr returns the source UDP address.
 func (s *Session) RemoteAddr() *net.UDPAddr { return s.remote }
@@ -347,6 +389,11 @@ func (s *Session) receive(datagram []byte) {
 	if err != nil {
 		s.dropped.Add(1)
 		return
+	}
+	// Only a packet that passed SRTP authentication counts as activity.
+	// A sender that spoofs the source address cannot hold the slot.
+	if s.idle != nil {
+		s.idle.Reset(s.idleTimeout)
 	}
 	packet := &rtp.Packet{}
 	if err := packet.Unmarshal(plaintext); err != nil {
