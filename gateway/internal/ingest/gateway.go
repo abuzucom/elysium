@@ -219,10 +219,19 @@ func (g *Gateway) removePeer(peer *gatewayPeer) {
 	}
 	session := peer.session
 	g.mu.Unlock()
-	peer.dtls.Close()
-	if session != nil {
-		session.markClosed()
+	if session == nil {
+		peer.dtls.Close()
+		return
 	}
+	// A close from the gateway side may still be writing its DTLS close
+	// alert. The DTLS library marks the conn closed before that write,
+	// which already ended drainDTLS. The datagram path must stay open
+	// until the write is done, or the source never learns about the
+	// close.
+	session.endMu.Lock()
+	peer.dtls.Close()
+	session.endMu.Unlock()
+	session.markClosed()
 }
 
 func (g *Gateway) dispatchRTP(datagram []byte, remote *net.UDPAddr) {
@@ -257,7 +266,7 @@ func (g *Gateway) servePeer(peer *gatewayPeer) {
 	}
 	// The watch starts before the read loop can see the session, so the
 	// lock below orders its fields ahead of the first packet.
-	defer g.watchIdle(session, conn)()
+	defer g.watchIdle(session)()
 	g.mu.Lock()
 	peer.session = session
 	g.mu.Unlock()
@@ -302,20 +311,18 @@ func (g *Gateway) newSession(peer *gatewayPeer, conn *dtls.Conn) (*Session, erro
 	}, nil
 }
 
-// watchIdle closes the session's DTLS conn when no authenticated RTP
-// arrives within the idle timeout. The close ends drainDTLS, and
-// servePeer then frees the source slot. The returned function stops the
-// watch.
-func (g *Gateway) watchIdle(session *Session, conn *dtls.Conn) func() {
+// watchIdle closes the session when no authenticated RTP arrives within
+// the idle timeout. The close ends drainDTLS, and servePeer then frees
+// the source slot. The returned function stops the watch.
+func (g *Gateway) watchIdle(session *Session) func() {
 	if g.cfg.IdleTimeout <= 0 {
 		return func() {}
 	}
 	session.idleTimeout = g.cfg.IdleTimeout
 	session.idle = time.AfterFunc(g.cfg.IdleTimeout, func() {
-		session.endedIdle.Store(true)
-		// servePeer closes the conn again on its way out. A close error
-		// here changes nothing, because the session ends either way.
-		_ = conn.Close()
+		// A close error changes nothing, because the session ends either
+		// way.
+		_ = session.end(func() { session.endedIdle.Store(true) })
 	})
 	return func() { session.idle.Stop() }
 }
@@ -347,10 +354,12 @@ type Session struct {
 	idleTimeout time.Duration
 	endedIdle   atomic.Bool
 
-	// closeConn closes the DTLS conn of the session. endOnce guards the
-	// one close that Close performs.
+	// closeConn closes the DTLS conn of the session. endMu serializes
+	// the one close from the gateway side with the cleanup of the peer,
+	// so the DTLS close alert leaves before the datagram path shuts.
 	closeConn func() error
-	endOnce   sync.Once
+	endMu     sync.Mutex
+	ended     bool
 	endErr    error
 
 	closeOnce sync.Once
@@ -365,11 +374,22 @@ func (s *Session) SourceFingerprint() Fingerprint { return s.fingerprint }
 // The slot is free once ReadRTP reports ErrClosed. Close is safe to call
 // more than once and after the session ended by itself.
 func (s *Session) Close() error {
-	s.endOnce.Do(func() {
-		// Closing the conn ends drainDTLS, and servePeer then frees the
-		// slot and marks the session closed.
-		s.endErr = ignoreClosed(s.closeConn())
-	})
+	return s.end(func() {})
+}
+
+// end closes the DTLS conn once from the gateway side. mark runs first
+// and only for the call that performs the close, so it records why the
+// session ended. Closing the conn ends drainDTLS, and servePeer then
+// frees the slot and marks the session closed.
+func (s *Session) end(mark func()) error {
+	s.endMu.Lock()
+	defer s.endMu.Unlock()
+	if s.ended {
+		return s.endErr
+	}
+	s.ended = true
+	mark()
+	s.endErr = ignoreClosed(s.closeConn())
 	return s.endErr
 }
 

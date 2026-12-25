@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -112,4 +113,23 @@ func peerFingerprint(conn *dtls.Conn) (Fingerprint, error) {
 		return Fingerprint{}, errors.New("ingest: peer certificate unavailable")
 	}
 	return FingerprintSHA256(state.PeerCertificates[0]), nil
+}
+
+// ParseFingerprint decodes a certificate fingerprint from 64 hex
+// characters in either case. It accepts no separators and no prefix.
+func ParseFingerprint(text string) (Fingerprint, error) {
+	var fingerprint Fingerprint
+	if len(text) != hex.EncodedLen(len(fingerprint)) {
+		return Fingerprint{}, fmt.Errorf("%w: fingerprint must hold %d hex characters",
+			ErrInvalidConfig, hex.EncodedLen(len(fingerprint)))
+	}
+	if _, err := hex.Decode(fingerprint[:], []byte(text)); err != nil {
+		return Fingerprint{}, fmt.Errorf("%w: fingerprint is not hex", ErrInvalidConfig)
+	}
+	return fingerprint, nil
+}
+
+// Hex returns the fingerprint as 64 lowercase hex characters.
+func (f Fingerprint) Hex() string {
+	return hex.EncodeToString(f[:])
 }
