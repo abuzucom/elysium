@@ -4,12 +4,15 @@ on:
   pull_request:
     paths:
       - "gateway/**"
+      # gateway imports the shared module through a replace directive.
+      - "common/**"
       - ".github/workflows/gateway.yml"
   push:
     branches:
       - main
     paths:
       - "gateway/**"
+      - "common/**"
       - ".github/workflows/gateway.yml"
 
 permissions:
