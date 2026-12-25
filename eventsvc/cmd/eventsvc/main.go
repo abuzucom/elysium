@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/abuzucom/elysium/common/startupfile"
 	"github.com/abuzucom/elysium/eventsvc/internal/admission"
 )
 
@@ -28,10 +29,6 @@ import (
 // controller system clock and venue UTC. It must stay below the minimum
 // token lifetime. The value is experimental (docs/backlog.md).
 const defaultMaxClockOffset = 5 * time.Second
-
-// secretFileModeMask holds the permission bits a secret file must not
-// carry: any access for group or others.
-const secretFileModeMask os.FileMode = 0o077
 
 // maxSecretFileBytes bounds the secret file read. LiveKit secrets are
 // short; a larger file is a misconfiguration.
@@ -136,7 +133,7 @@ func isLoopbackHost(host string) bool {
 // the same file the path named, and the secret is read from that file.
 // A file swapped in after the first check is refused rather than read.
 func readSecret(path string) (string, error) {
-	content, err := readStartupFile(path, secretFileRule)
+	content, err := startupfile.Read(path, secretFileRule)
 	if err != nil {
 		return "", err
 	}
@@ -147,63 +144,10 @@ func readSecret(path string) (string, error) {
 	return secret, nil
 }
 
-// fileRule describes one file the process reads at start.
-type fileRule struct {
-	// label names the file in error messages.
-	label string
-	// forbidden holds the permission bits the file must not carry.
-	forbidden os.FileMode
-	// limit bounds the read in bytes.
-	limit int
-}
-
-var secretFileRule = fileRule{label: "LiveKit secret file", forbidden: secretFileModeMask, limit: maxSecretFileBytes}
-
-// readStartupFile reads a file within its rule. The checks run on the
-// path and again on the opened file, as readSecret describes.
-func readStartupFile(path string, rule fileRule) ([]byte, error) {
-	named, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("stat %s: %w", rule.label, err)
-	}
-	if err := checkStartupFile(path, rule, named); err != nil {
-		return nil, err
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", rule.label, err)
-	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("stat opened %s: %w", rule.label, err)
-	}
-	if !os.SameFile(named, opened) {
-		return nil, fmt.Errorf("%s %s changed while it was opened", rule.label, path)
-	}
-	if err := checkStartupFile(path, rule, opened); err != nil {
-		return nil, err
-	}
-	content, err := io.ReadAll(io.LimitReader(file, int64(rule.limit)+1))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", rule.label, err)
-	}
-	if len(content) > rule.limit {
-		return nil, fmt.Errorf("%s %s holds more than %d bytes", rule.label, path, rule.limit)
-	}
-	return content, nil
-}
-
-// checkStartupFile refuses a file that is not a regular file or that
-// carries a permission bit its rule forbids.
-func checkStartupFile(path string, rule fileRule, info os.FileInfo) error {
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s %s is not a regular file", rule.label, path)
-	}
-	if mode := info.Mode().Perm(); mode&rule.forbidden != 0 {
-		return fmt.Errorf("%s %s has mode %v; allow access for its owner only", rule.label, path, mode)
-	}
-	return nil
+var secretFileRule = startupfile.Rule{
+	Label:     "LiveKit secret file",
+	Forbidden: startupfile.OwnerOnly,
+	Limit:     maxSecretFileBytes,
 }
 
 // unsyncedClock reports no usable venue UTC. The service then refuses

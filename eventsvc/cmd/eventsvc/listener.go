@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/abuzucom/elysium/common/startupfile"
 	"github.com/abuzucom/elysium/eventsvc/internal/admission"
 	"github.com/abuzucom/elysium/eventsvc/internal/httpapi"
 )
@@ -31,8 +32,12 @@ const (
 
 var (
 	// The certificate chain is public, so its mode is not restricted.
-	tlsCertFileRule = fileRule{label: "listener TLS certificate file", limit: maxTLSFileBytes}
-	tlsKeyFileRule  = fileRule{label: "listener TLS key file", forbidden: secretFileModeMask, limit: maxTLSFileBytes}
+	tlsCertFileRule = startupfile.Rule{Label: "listener TLS certificate file", Limit: maxTLSFileBytes}
+	tlsKeyFileRule  = startupfile.Rule{
+		Label:     "listener TLS key file",
+		Forbidden: startupfile.OwnerOnly,
+		Limit:     maxTLSFileBytes,
+	}
 )
 
 // Names of the two APIs in log lines and error messages.
@@ -179,11 +184,11 @@ func loadListenerTLS(cfg config) (*tls.Config, error) {
 	if cfg.listenerTLSCertFile == "" {
 		return nil, nil
 	}
-	certPEM, err := readStartupFile(cfg.listenerTLSCertFile, tlsCertFileRule)
+	certPEM, err := startupfile.Read(cfg.listenerTLSCertFile, tlsCertFileRule)
 	if err != nil {
 		return nil, err
 	}
-	keyPEM, err := readStartupFile(cfg.listenerTLSKeyFile, tlsKeyFileRule)
+	keyPEM, err := startupfile.Read(cfg.listenerTLSKeyFile, tlsKeyFileRule)
 	if err != nil {
 		return nil, err
 	}

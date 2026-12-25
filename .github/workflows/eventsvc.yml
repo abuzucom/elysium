@@ -4,12 +4,15 @@ on:
   pull_request:
     paths:
       - "eventsvc/**"
+      # eventsvc imports the shared module through a replace directive.
+      - "common/**"
       - ".github/workflows/eventsvc.yml"
   push:
     branches:
       - main
     paths:
       - "eventsvc/**"
+      - "common/**"
       - ".github/workflows/eventsvc.yml"
 
 permissions:
