@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	// itDisconnectTimeout bounds how long a test waits for the publisher
-	// to report a lost room.
-	itDisconnectTimeout = 60 * time.Second
+	// itLossTimeout bounds how long a test waits for the publisher to
+	// report a lost room. The report must not wait for the SDK's own
+	// retries, which take about a minute.
+	itLossTimeout = 10 * time.Second
 	// itConnectedWait is how long a healthy publisher must stay connected.
 	itConnectedWait = 500 * time.Millisecond
 )
@@ -26,28 +27,28 @@ func itConfig(server testServer, identity string) Config {
 	}
 }
 
-// wantConnected fails when the publisher reports a disconnect within
+// wantConnected fails when the publisher reports a loss within
 // itConnectedWait.
 func wantConnected(t *testing.T, publisher *Publisher) {
 	t.Helper()
 	select {
-	case <-publisher.Disconnected():
-		t.Fatal("Disconnected() closed while the room was healthy")
+	case <-publisher.Lost():
+		t.Fatal("Lost() closed while the room was healthy")
 	case <-time.After(itConnectedWait):
 	}
 }
 
-// wantDisconnected waits for the disconnect report and logs how long it
-// took. The process exits on this signal, so the delay is the silence a
-// supervisor restart adds.
-func wantDisconnected(t *testing.T, publisher *Publisher) {
+// wantLost waits for the loss report and logs how long it took. The
+// process exits on this signal, so the delay adds to the silence of a
+// supervisor restart.
+func wantLost(t *testing.T, publisher *Publisher) {
 	t.Helper()
 	started := time.Now()
 	select {
-	case <-publisher.Disconnected():
-		t.Logf("publisher reported the disconnect after %v", time.Since(started).Round(time.Millisecond))
-	case <-time.After(itDisconnectTimeout):
-		t.Fatalf("Disconnected() still open %v after the room was lost", itDisconnectTimeout)
+	case <-publisher.Lost():
+		t.Logf("publisher reported the loss after %v", time.Since(started).Round(time.Millisecond))
+	case <-time.After(itLossTimeout):
+		t.Fatalf("Lost() still open %v after the room was lost", itLossTimeout)
 	}
 }
 
@@ -77,7 +78,7 @@ func TestPublisherReportsDuplicateIdentity(t *testing.T) {
 		t.Fatalf("second Connect() error = %v", err)
 	}
 	t.Cleanup(second.Close)
-	wantDisconnected(t, first)
+	wantLost(t, first)
 	wantConnected(t, second)
 }
 
@@ -98,10 +99,10 @@ func TestPublisherReportsStoppedLiveKit(t *testing.T) {
 		t.Fatal("no publisher connected")
 	}
 	t.Cleanup(publisher.Close)
-	wantDisconnected(t, publisher)
+	wantLost(t, publisher)
 }
 
-func TestPublisherCloseReportsDisconnect(t *testing.T) {
+func TestPublisherCloseReportsLoss(t *testing.T) {
 	server := startLiveKit(t)
 	publisher, err := Connect(itConfig(server, "gateway"))
 	if err != nil {
@@ -109,9 +110,9 @@ func TestPublisherCloseReportsDisconnect(t *testing.T) {
 	}
 	publisher.Close()
 	select {
-	case <-publisher.Disconnected():
+	case <-publisher.Lost():
 	case <-time.After(itReceiveTimeout):
-		t.Fatal("Disconnected() still open after Close()")
+		t.Fatal("Lost() still open after Close()")
 	}
 	// A second close must not panic on the closed channel.
 	publisher.Close()

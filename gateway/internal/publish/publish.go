@@ -109,8 +109,8 @@ type Publisher struct {
 	room  *lksdk.Room
 	track *lksdk.LocalTrack
 
-	disconnected   chan struct{}
-	disconnectOnce sync.Once
+	lost     chan struct{}
+	lostOnce sync.Once
 }
 
 // Connect joins the room as the gateway participant and publishes the
@@ -128,9 +128,12 @@ func Connect(cfg Config) (*Publisher, error) {
 		// negotiated with LiveKit. The extension bytes stay unchanged.
 		track.SetIncomingAbsCaptureTimeExtensionID(cfg.SourceACTExtensionID)
 	}
-	publisher := &Publisher{track: track, disconnected: make(chan struct{})}
+	publisher := &Publisher{track: track, lost: make(chan struct{})}
 	callback := lksdk.NewRoomCallback()
-	callback.OnDisconnected = publisher.markDisconnected
+	// The SDK reports a lost server as reconnecting first, and as
+	// disconnected only after its own retries end.
+	callback.OnReconnecting = publisher.markLost
+	callback.OnDisconnected = publisher.markLost
 	room, err := lksdk.ConnectToRoom(cfg.URL, lksdk.ConnectInfo{
 		APIKey:              cfg.APIKey,
 		APISecret:           cfg.APISecret,
@@ -160,22 +163,26 @@ func (p *Publisher) WriteRTP(packet *rtp.Packet) error {
 	return p.track.WriteRTP(packet, nil)
 }
 
-// Disconnected returns a channel that closes when the publisher has
-// left the room for good. LiveKit reports that after it stopped, after
-// another participant took the identity, and after Close. The publisher
-// never rejoins by itself, so the owner must stop or reconnect.
-func (p *Publisher) Disconnected() <-chan struct{} {
-	return p.disconnected
+// Lost returns a channel that closes at the first sign that the room
+// connection is gone: when LiveKit stops answering, when another
+// participant takes the identity, and after Close.
+//
+// The SDK keeps retrying a dead server for about a minute before it
+// reports a final disconnect. The channel does not wait for that. The
+// gateway process exits on the first loss, and a supervisor restarts it
+// (docs/decisions.md).
+func (p *Publisher) Lost() <-chan struct{} {
+	return p.lost
 }
 
-// markDisconnected closes the Disconnected channel once.
-func (p *Publisher) markDisconnected() {
-	p.disconnectOnce.Do(func() { close(p.disconnected) })
+// markLost closes the Lost channel once.
+func (p *Publisher) markLost() {
+	p.lostOnce.Do(func() { close(p.lost) })
 }
 
 // Close leaves the room. It is safe to call more than once.
 func (p *Publisher) Close() {
 	p.room.Disconnect()
 	// The room callback may not run for a room that already ended.
-	p.markDisconnected()
+	p.markLost()
 }
