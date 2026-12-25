@@ -10,7 +10,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,6 +25,7 @@ import (
 	"time"
 
 	"github.com/abuzucom/elysium/common/startupfile"
+	"github.com/abuzucom/elysium/gateway/internal/certfile"
 	"github.com/abuzucom/elysium/gateway/internal/ingest"
 	"github.com/abuzucom/elysium/gateway/internal/publish"
 )
@@ -53,24 +53,13 @@ const (
 	maxACTExtensionID = 14
 	// maxSecretFileBytes bounds the LiveKit secret file.
 	maxSecretFileBytes = 4096
-	// maxTLSFileBytes bounds the certificate chain and the key file.
-	maxTLSFileBytes = 1 << 20
 )
 
-var (
-	secretFileRule = startupfile.Rule{
-		Label:     "LiveKit secret file",
-		Forbidden: startupfile.OwnerOnly,
-		Limit:     maxSecretFileBytes,
-	}
-	// The certificate chain is public, so its mode is not restricted.
-	certFileRule = startupfile.Rule{Label: "gateway certificate file", Limit: maxTLSFileBytes}
-	keyFileRule  = startupfile.Rule{
-		Label:     "gateway key file",
-		Forbidden: startupfile.OwnerOnly,
-		Limit:     maxTLSFileBytes,
-	}
-)
+var secretFileRule = startupfile.Rule{
+	Label:     "LiveKit secret file",
+	Forbidden: startupfile.OwnerOnly,
+	Limit:     maxSecretFileBytes,
+}
 
 // connectFunc joins the LiveKit room and publishes the program track.
 type connectFunc func(publish.Config) (programPublisher, error)
@@ -93,19 +82,16 @@ type fingerprintList []ingest.Fingerprint
 func (l *fingerprintList) String() string {
 	texts := make([]string, 0, len(*l))
 	for _, fingerprint := range *l {
-		texts = append(texts, fingerprintText(fingerprint))
+		texts = append(texts, fingerprint.Hex())
 	}
 	return strings.Join(texts, ",")
 }
 
 // Set parses one SHA-256 certificate fingerprint as 64 hex characters.
 func (l *fingerprintList) Set(value string) error {
-	var fingerprint ingest.Fingerprint
-	if len(value) != hex.EncodedLen(len(fingerprint)) {
-		return fmt.Errorf("fingerprint must hold %d hex characters", hex.EncodedLen(len(fingerprint)))
-	}
-	if _, err := hex.Decode(fingerprint[:], []byte(value)); err != nil {
-		return fmt.Errorf("fingerprint is not hex: %w", err)
+	fingerprint, err := ingest.ParseFingerprint(value)
+	if err != nil {
+		return err
 	}
 	*l = append(*l, fingerprint)
 	return nil
@@ -278,19 +264,7 @@ func isLoopbackHost(host string) bool {
 // loadCertificate reads the gateway certificate and its key. Only the
 // owner may read the key file.
 func loadCertificate(certFile, keyFile string) (tls.Certificate, error) {
-	certPEM, err := startupfile.Read(certFile, certFileRule)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	keyPEM, err := startupfile.Read(keyFile, keyFileRule)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	pair, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("load gateway certificate and key: %w", err)
-	}
-	return pair, nil
+	return certfile.Load(certFile, keyFile, "gateway")
 }
 
 // listenIngest binds the ingest address with the configured limits.
@@ -345,7 +319,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, connect connectFu
 	// Sources pin the gateway by this fingerprint.
 	logger.Info("gateway started",
 		"addr", gateway.Addr().String(),
-		"certificate", fingerprintText(ingest.FingerprintSHA256(certificate.Certificate[0])),
+		"certificate", ingest.FingerprintSHA256(certificate.Certificate[0]).Hex(),
 		"allowed_sources", len(cfg.allowedSources),
 		"max_sources", cfg.maxSources,
 		"idle_timeout", cfg.idleTimeout,
