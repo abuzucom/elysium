@@ -1,10 +1,9 @@
 # Event service HTTP API contract, version 0
 
-Status: Draft for review, 2026-12-24. This draft carries no approval.
-No code implements it yet. The active human answered five design
-questions on 2026-12-24. The resolved decisions table below records
-the answers. The contract as a whole still needs approval (bootstrap
-section 5).
+Status: Approved v0 by the active human on 2026-12-24 with the resolved
+decisions below. No code implements it yet. Any change to a route, a
+field, a signed message, or an error code requires new approval
+(bootstrap section 5).
 
 ## Purpose
 
@@ -295,7 +294,7 @@ service lock.
 - Logs record the route pattern, never the raw path. Untrusted text
   cannot inject log lines.
 - Whether logs may record device identifiers and source addresses needs
-  a retention decision. This draft records neither.
+  a retention decision. Version 0 records neither.
 
 ## Experimental configuration
 
@@ -340,10 +339,9 @@ JSON.
 
 ## Compatibility plan
 
-- Version 0 has no deployed client. Changes before approval need no
-  migration.
-- After approval, any change to a route, a field, a signed message, or
-  an error code needs new approval (bootstrap section 5).
+- Version 0 has no deployed client. No migration applies yet.
+- Any change to a route, a field, a signed message, or an error code
+  needs new approval (bootstrap section 5).
 - Additive response fields and new error codes on new routes count as
   compatible. Everything else moves to a new path prefix.
 - Each signed message label carries a version of its own. A label
