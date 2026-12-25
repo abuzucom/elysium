@@ -1,6 +1,8 @@
 // Package httpapi exposes the admission service over HTTP as approved in
-// docs/contracts/event-api-v0.md. This increment holds the listener API:
-// the admission request, the challenge, and the listener token.
+// docs/contracts/event-api-v0.md. The listener API holds the admission
+// request, the challenge, and the listener token. The staff API holds
+// event creation, approval, admission lookup, and revocation. A route
+// never appears on both.
 package httpapi
 
 import (
@@ -22,9 +24,18 @@ const (
 	routeUnknown           = "/"
 )
 
-// eventIDLength is the length of an event identifier: 16 random bytes as
-// lowercase hex. A guessed identifier therefore finds no event.
-const eventIDLength = 32
+// eventIDBytes is the random part of an event identifier. A guessed
+// identifier therefore finds no event.
+const eventIDBytes = 16
+
+// Identifier lengths in lowercase hex characters.
+const (
+	eventIDLength = 2 * eventIDBytes
+	// deviceIDLength is the length of a SHA-256 digest.
+	deviceIDLength = 64
+	// admissionIDLength is the length of 16 random bytes.
+	admissionIDLength = 32
+)
 
 // ListenerService is the part of the admission service the listener API
 // calls. *admission.Service implements it.
@@ -104,19 +115,19 @@ func NewListenerHandler(cfg ListenerConfig) (http.Handler, error) {
 	}
 	api := &listenerAPI{service: cfg.Service, liveKitURL: cfg.LiveKitURL, logger: cfg.Logger}
 	mux := http.NewServeMux()
-	mux.Handle(routeAdmissionRequests, postOnly(api.handleAdmissionRequest))
-	mux.Handle(routeChallenges, postOnly(api.handleChallenge))
-	mux.Handle(routeTokens, postOnly(api.handleToken))
+	mux.Handle(routeAdmissionRequests, allowMethod(http.MethodPost, api.handleAdmissionRequest))
+	mux.Handle(routeChallenges, allowMethod(http.MethodPost, api.handleChallenge))
+	mux.Handle(routeTokens, allowMethod(http.MethodPost, api.handleToken))
 	mux.HandleFunc(routeUnknown, handleUnknownRoute)
 	return withAccessLog(cfg.Logger, mux), nil
 }
 
-// postOnly answers every other method with the contract error and the
-// Allow header.
-func postOnly(next http.HandlerFunc) http.Handler {
+// allowMethod answers every other method with the contract error and
+// the Allow header.
+func allowMethod(method string, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
+		if r.Method != method {
+			w.Header().Set("Allow", method)
 			writeFailure(w, failMethodNotAllowed)
 			return
 		}
@@ -128,9 +139,10 @@ func handleUnknownRoute(w http.ResponseWriter, _ *http.Request) {
 	writeFailure(w, failNotFound)
 }
 
-// isEventID reports whether value has the event identifier shape.
-func isEventID(value string) bool {
-	if len(value) != eventIDLength {
+// isLowerHex reports whether value holds exactly length lowercase hex
+// characters. Every identifier in a path or a body has this shape.
+func isLowerHex(value string, length int) bool {
+	if len(value) != length {
 		return false
 	}
 	for i := range len(value) {
@@ -160,7 +172,7 @@ func sourceAddr(r *http.Request) (netip.Addr, error) {
 // refusal itself when the identifier has another shape.
 func readEventID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	eventID := r.PathValue("event_id")
-	if !isEventID(eventID) {
+	if !isLowerHex(eventID, eventIDLength) {
 		writeFailure(w, failInvalidArgument)
 		return "", false
 	}
@@ -188,12 +200,17 @@ func (a *listenerAPI) readSource(w http.ResponseWriter, r *http.Request) (netip.
 	return source, true
 }
 
-// refuse writes the contract response for a service error. An unexpected
-// error goes to the log with its cause. The response carries no detail.
+// refuse writes the listener API response for a service error.
 func (a *listenerAPI) refuse(w http.ResponseWriter, r *http.Request, err error) {
-	refusal := listenerFailure(err)
+	refuseWith(a.logger, w, r, listenerFailure(err), err)
+}
+
+// refuseWith writes the contract response for a service error. An
+// unexpected error goes to the log with its cause. The response carries
+// no detail.
+func refuseWith(logger *slog.Logger, w http.ResponseWriter, r *http.Request, refusal failure, err error) {
 	if refusal.code == failInternal.code {
-		a.logger.Error("request failed",
+		logger.Error("request failed",
 			"route", routeLabel(r.Pattern),
 			"error", lineBreaks.Replace(err.Error()),
 		)
