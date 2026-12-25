@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sync"
 
 	lksdk "github.com/livekit/server-sdk-go/v2"
 	"github.com/pion/rtp"
@@ -107,6 +108,9 @@ func (cfg Config) validate() error {
 type Publisher struct {
 	room  *lksdk.Room
 	track *lksdk.LocalTrack
+
+	disconnected   chan struct{}
+	disconnectOnce sync.Once
 }
 
 // Connect joins the room as the gateway participant and publishes the
@@ -124,12 +128,15 @@ func Connect(cfg Config) (*Publisher, error) {
 		// negotiated with LiveKit. The extension bytes stay unchanged.
 		track.SetIncomingAbsCaptureTimeExtensionID(cfg.SourceACTExtensionID)
 	}
+	publisher := &Publisher{track: track, disconnected: make(chan struct{})}
+	callback := lksdk.NewRoomCallback()
+	callback.OnDisconnected = publisher.markDisconnected
 	room, err := lksdk.ConnectToRoom(cfg.URL, lksdk.ConnectInfo{
 		APIKey:              cfg.APIKey,
 		APISecret:           cfg.APISecret,
 		RoomName:            cfg.RoomName,
 		ParticipantIdentity: cfg.Identity,
-	}, lksdk.NewRoomCallback())
+	}, callback)
 	if err != nil {
 		return nil, fmt.Errorf("publish: connect to room %q: %w", cfg.RoomName, err)
 	}
@@ -142,7 +149,8 @@ func Connect(cfg Config) (*Publisher, error) {
 		room.Disconnect()
 		return nil, fmt.Errorf("publish: publish track %q: %w", cfg.TrackName, err)
 	}
-	return &Publisher{room: room, track: track}, nil
+	publisher.room = room
+	return publisher, nil
 }
 
 // WriteRTP forwards one packet. The payload, sequence number,
@@ -152,7 +160,22 @@ func (p *Publisher) WriteRTP(packet *rtp.Packet) error {
 	return p.track.WriteRTP(packet, nil)
 }
 
-// Close leaves the room.
+// Disconnected returns a channel that closes when the publisher has
+// left the room for good. LiveKit reports that after it stopped, after
+// another participant took the identity, and after Close. The publisher
+// never rejoins by itself, so the owner must stop or reconnect.
+func (p *Publisher) Disconnected() <-chan struct{} {
+	return p.disconnected
+}
+
+// markDisconnected closes the Disconnected channel once.
+func (p *Publisher) markDisconnected() {
+	p.disconnectOnce.Do(func() { close(p.disconnected) })
+}
+
+// Close leaves the room. It is safe to call more than once.
 func (p *Publisher) Close() {
 	p.room.Disconnect()
+	// The room callback may not run for a room that already ended.
+	p.markDisconnected()
 }
