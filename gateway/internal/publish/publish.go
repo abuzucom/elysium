@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sync"
 
 	lksdk "github.com/livekit/server-sdk-go/v2"
 	"github.com/pion/rtp"
@@ -107,6 +108,9 @@ func (cfg Config) validate() error {
 type Publisher struct {
 	room  *lksdk.Room
 	track *lksdk.LocalTrack
+
+	lost     chan struct{}
+	lostOnce sync.Once
 }
 
 // Connect joins the room as the gateway participant and publishes the
@@ -124,12 +128,18 @@ func Connect(cfg Config) (*Publisher, error) {
 		// negotiated with LiveKit. The extension bytes stay unchanged.
 		track.SetIncomingAbsCaptureTimeExtensionID(cfg.SourceACTExtensionID)
 	}
+	publisher := &Publisher{track: track, lost: make(chan struct{})}
+	callback := lksdk.NewRoomCallback()
+	// The SDK reports a lost server as reconnecting first, and as
+	// disconnected only after its own retries end.
+	callback.OnReconnecting = publisher.markLost
+	callback.OnDisconnected = publisher.markLost
 	room, err := lksdk.ConnectToRoom(cfg.URL, lksdk.ConnectInfo{
 		APIKey:              cfg.APIKey,
 		APISecret:           cfg.APISecret,
 		RoomName:            cfg.RoomName,
 		ParticipantIdentity: cfg.Identity,
-	}, lksdk.NewRoomCallback())
+	}, callback)
 	if err != nil {
 		return nil, fmt.Errorf("publish: connect to room %q: %w", cfg.RoomName, err)
 	}
@@ -142,7 +152,8 @@ func Connect(cfg Config) (*Publisher, error) {
 		room.Disconnect()
 		return nil, fmt.Errorf("publish: publish track %q: %w", cfg.TrackName, err)
 	}
-	return &Publisher{room: room, track: track}, nil
+	publisher.room = room
+	return publisher, nil
 }
 
 // WriteRTP forwards one packet. The payload, sequence number,
@@ -152,7 +163,26 @@ func (p *Publisher) WriteRTP(packet *rtp.Packet) error {
 	return p.track.WriteRTP(packet, nil)
 }
 
-// Close leaves the room.
+// Lost returns a channel that closes at the first sign that the room
+// connection is gone: when LiveKit stops answering, when another
+// participant takes the identity, and after Close.
+//
+// The SDK keeps retrying a dead server for about a minute before it
+// reports a final disconnect. The channel does not wait for that. The
+// gateway process exits on the first loss, and a supervisor restarts it
+// (docs/decisions.md).
+func (p *Publisher) Lost() <-chan struct{} {
+	return p.lost
+}
+
+// markLost closes the Lost channel once.
+func (p *Publisher) markLost() {
+	p.lostOnce.Do(func() { close(p.lost) })
+}
+
+// Close leaves the room. It is safe to call more than once.
 func (p *Publisher) Close() {
 	p.room.Disconnect()
+	// The room callback may not run for a room that already ended.
+	p.markLost()
 }

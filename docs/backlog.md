@@ -72,7 +72,52 @@ experimental until a human approves them. Approved choices live in
 - The `livekit-integration` CI job builds livekit-server v1.13.11 from the
   Go module proxy and runs the `-tags livekit` integration tests on pull
   requests that touch `gateway/`.
-- Publisher reconnection after a LiveKit restart remains open.
+- Publisher reconnection after a LiveKit restart stays out of the
+  process by decision. The gateway exits on the first loss, and a
+  supervisor restarts it (`docs/decisions.md`).
+
+## Gateway process (experimental configuration and findings)
+
+- `gateway/cmd/gateway` serves one event. `-room` takes the event
+  identifier from the event service. Listener tokens name the same
+  room.
+- Flag defaults: handshake timeout 10 seconds, 8 source slots, a
+  64-packet queue, and an idle timeout of 5 seconds. The process
+  refuses an idle timeout of zero.
+- The gateway joins the room as identity `gateway` and publishes the
+  track `program`. LiveKit keeps one session per identity, so a second
+  gateway for the same room replaces the first.
+- The newest pinned source takes the program over. The gateway closes
+  the earlier session, which frees its slot. RTP sequence numbers and
+  timestamps then jump to those of the new source. Subscribers see a
+  new stream epoch.
+- The LiveKit SDK reports a lost server as reconnecting at once. It
+  then retries for 61 seconds before it reports the final disconnect.
+  The process exits on the first report. A short signaling loss that
+  the SDK could have survived also costs a restart.
+- Measured with LiveKit v1.13.11 on loopback: the process exits
+  within one second of a killed server. A LiveKit server that
+  receives SIGTERM drains first and keeps the gateway connected.
+- `-livekit-url` must use `wss`. Plain `ws` works only on a loopback
+  host, because the join token travels over this connection.
+- `-allowed-source` takes SHA-256 certificate fingerprints as hex.
+  The start line logs the gateway's own fingerprint for sources to
+  pin. Certificate enrollment, rotation, and revocation remain open.
+- The log records the fingerprint and the UDP address of each source.
+  It records no payload and no secret.
+- The LiveKit SDK writes its own lines to stderr through the standard
+  `log` package. A sample held no secret and no token. Routing them
+  into the structured log needs a direct `livekit/protocol` import,
+  which awaits dependency approval.
+- A failed LiveKit connect reports the room name in its error. The
+  room name is the event identifier. The retention question for event
+  identifiers in logs covers it.
+- A source finishes its handshake a moment before the gateway
+  registers the session. The gateway drops RTP that arrives in
+  between. A source that sends at once can lose its first packets.
+- The gateway forwards abs-capture-time from the source unchanged. It
+  maps nothing to venue time yet, so D-010 stays open.
+- A DJ-computer source program and its Opus encoder remain open.
 
 ## Venue time and sample mapping (experimental configuration)
 
