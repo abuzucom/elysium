@@ -129,3 +129,41 @@ func TestOwnerOnlyCoversGroupAndOthers(t *testing.T) {
 		t.Fatalf("OwnerOnly = %v, want every group and other bit", OwnerOnly)
 	}
 }
+
+func TestReadSecretTrimsTrailingWhitespace(t *testing.T) {
+	for _, content := range []string{"s3cret-value", "s3cret-value\n", "s3cret-value \t\r\n\n"} {
+		got, err := ReadSecret(writeFile(t, content, 0o600), secretRule)
+		if err != nil {
+			t.Fatalf("ReadSecret(%q) error = %v", content, err)
+		}
+		if got != "s3cret-value" {
+			t.Fatalf("ReadSecret(%q) = %q, want the value without trailing whitespace", content, got)
+		}
+	}
+	// Leading and inner whitespace belongs to the secret.
+	got, err := ReadSecret(writeFile(t, " two words\n", 0o600), secretRule)
+	if err != nil {
+		t.Fatalf("ReadSecret() error = %v", err)
+	}
+	if got != " two words" {
+		t.Fatalf("ReadSecret() = %q, want leading and inner whitespace kept", got)
+	}
+}
+
+func TestReadSecretRefusesEmptyAndExposedFiles(t *testing.T) {
+	for _, content := range []string{"", "\n", " \t\r\n"} {
+		_, err := ReadSecret(writeFile(t, content, 0o600), secretRule)
+		if err == nil {
+			t.Fatalf("ReadSecret accepted the empty secret %q", content)
+		}
+		if !strings.Contains(err.Error(), secretRule.Label) {
+			t.Fatalf("error %q does not name the file by its label", err)
+		}
+	}
+	if _, err := ReadSecret(writeFile(t, "s3cret-value", 0o644), secretRule); err == nil {
+		t.Fatal("ReadSecret accepted a file that others can read")
+	}
+	if _, err := ReadSecret(writeFile(t, strings.Repeat("a", testLimit+1), 0o600), secretRule); err == nil {
+		t.Fatal("ReadSecret accepted a file over the limit")
+	}
+}

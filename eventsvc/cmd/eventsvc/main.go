@@ -133,15 +133,7 @@ func isLoopbackHost(host string) bool {
 // the same file the path named, and the secret is read from that file.
 // A file swapped in after the first check is refused rather than read.
 func readSecret(path string) (string, error) {
-	content, err := startupfile.Read(path, secretFileRule)
-	if err != nil {
-		return "", err
-	}
-	secret := strings.TrimRight(string(content), " \t\r\n")
-	if secret == "" {
-		return "", fmt.Errorf("LiveKit secret file %s is empty", path)
-	}
-	return secret, nil
+	return startupfile.ReadSecret(path, secretFileRule)
 }
 
 var secretFileRule = startupfile.Rule{

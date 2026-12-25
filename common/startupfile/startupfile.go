@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 // OwnerOnly forbids any access for group or others. Secrets and private
@@ -93,4 +94,19 @@ func check(path string, rule Rule, info os.FileInfo) error {
 		return fmt.Errorf("%s %s has mode %v; allow access for its owner only", rule.Label, path, mode)
 	}
 	return nil
+}
+
+// ReadSecret reads a one-value secret file within its rule. It drops
+// trailing whitespace, such as the newline an editor adds, and refuses
+// an empty secret. Leading and inner whitespace stays.
+func ReadSecret(path string, rule Rule) (string, error) {
+	content, err := Read(path, rule)
+	if err != nil {
+		return "", err
+	}
+	secret := strings.TrimRight(string(content), " \t\r\n")
+	if secret == "" {
+		return "", fmt.Errorf("%s %s is empty", rule.Label, path)
+	}
+	return secret, nil
 }
