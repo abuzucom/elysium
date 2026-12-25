@@ -302,7 +302,7 @@ These Gate 0 findings remain unverified.
   store, logs sweep errors with `log/slog`, and stops on SIGINT or
   SIGTERM. Flags give the LiveKit URL and API key. The API secret comes
   from the file named by `-livekit-secret-file`, which only its owner
-  may read. `-max-clock-offset` defaults to 5 seconds. The HTTP API
+  may read. `-max-clock-offset` defaults to 5 seconds. The staff API
   arrives in a later increment, so the process holds no events yet.
 - Until the gateway venue time service has an adapter to `VenueClock`,
   the process reports venue time as unsynchronized. Approval, token
@@ -320,8 +320,37 @@ These Gate 0 findings remain unverified.
   and a wrong secret returns unauthenticated.
 - Token issuance accepts only a usable venue estimate. The gateway
   `venuetime` service needs an adapter to the `VenueClock` interface.
-- Open in later increments: the HTTP API, invitation enrollment with
+- Open in later increments: the staff API, invitation enrollment with
   email codes, staff sign-in, persistent storage, and retention.
+
+## Event service HTTP API (experimental configuration and findings)
+
+- `docs/contracts/event-api-v0.md` is the approved contract. The
+  listener API exists in `eventsvc/internal/httpapi`. The staff API
+  remains open.
+- Request bodies hold at most 4096 bytes. Request headers hold at most
+  8192 bytes. Go adds 4096 bytes of slack to the header limit.
+- The header read timeout is 5 seconds. The read and write timeouts
+  are 15 seconds each. Open requests get 5 seconds to finish at
+  shutdown.
+- A 429 response carries `Retry-After` with the length of its rate
+  window, 60 seconds today.
+- The listener serves HTTP/1.1 only. HTTP/2 stays off until a need
+  appears.
+- `-listener-addr` starts the listener API. It needs
+  `-livekit-public-url`. `-listener-tls-cert-file` and
+  `-listener-tls-key-file` turn on TLS 1.3. Only the owner may read
+  the key file. Each TLS file holds at most 1 MiB.
+- Plain HTTP works only when the bound address is loopback. The bound
+  address decides, not the configured host name.
+- The HTTP layer refuses a malformed body, a missing field, and a
+  malformed event identifier before the admission core runs. Those
+  refusals cost no rate budget. Each costs one bounded parse.
+- The HTTP server's own error lines hold peer addresses. The process
+  logs the fixed line `listener API connection error` in their place.
+  The cause of a failed handshake therefore stays out of the log.
+- A handler panic becomes an `internal` response. The log records the
+  route pattern and the panic value without the peer address.
 
 ## Calendar and scheduling
 

@@ -1,7 +1,7 @@
-// Command eventsvc runs the event service on the venue controller. This
-// increment builds the admission service and runs the expiry sweeper. The
-// HTTP API arrives in a later increment, so the process holds no events
-// yet.
+// Command eventsvc runs the event service on the venue controller. It
+// builds the admission service, runs the expiry sweeper, and serves the
+// listener API when -listener-addr is set. The staff API arrives in a
+// later increment, so the process holds no events yet.
 package main
 
 import (
@@ -44,6 +44,14 @@ type config struct {
 	secretFile     string
 	maxClockOffset time.Duration
 	devSystemClock bool
+	// listenerAddr is the listener API address. Empty runs no listener
+	// API.
+	listenerAddr        string
+	listenerTLSCertFile string
+	listenerTLSKeyFile  string
+	// liveKitPublicURL is the LiveKit URL the listener API hands to
+	// phones. liveKitURL names the room service and may be loopback.
+	liveKitPublicURL string
 }
 
 // parseConfig reads the flags. The LiveKit API secret is never a flag; it
@@ -58,6 +66,10 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.StringVar(&cfg.secretFile, "livekit-secret-file", "", "file holding the LiveKit API secret, readable by its owner only (required)")
 	flags.DurationVar(&cfg.maxClockOffset, "max-clock-offset", defaultMaxClockOffset, "largest tolerated gap between the system clock and venue UTC")
 	flags.BoolVar(&cfg.devSystemClock, "dev-system-clock", false, "treat the system clock as synchronized venue UTC; local testing only, requires a loopback LiveKit URL")
+	flags.StringVar(&cfg.listenerAddr, "listener-addr", "", "host:port of the listener API; empty runs no listener API")
+	flags.StringVar(&cfg.listenerTLSCertFile, "listener-tls-cert-file", "", "PEM certificate chain of the listener API; required unless -listener-addr is a loopback address")
+	flags.StringVar(&cfg.listenerTLSKeyFile, "listener-tls-key-file", "", "PEM private key of the listener API, readable by its owner only")
+	flags.StringVar(&cfg.liveKitPublicURL, "livekit-public-url", "", "LiveKit URL the listener API returns to phones: wss, or ws on a loopback host (required with -listener-addr)")
 	if err := flags.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -83,6 +95,9 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	if cfg.devSystemClock && !isLoopbackURL(cfg.liveKitURL) {
 		return config{}, errors.New("-dev-system-clock requires a LiveKit URL on a loopback host")
 	}
+	if err := validateListenerFlags(cfg); err != nil {
+		return config{}, err
+	}
 	return cfg, nil
 }
 
@@ -92,7 +107,11 @@ func isLoopbackURL(rawURL string) bool {
 	if err != nil {
 		return false
 	}
-	host := parsed.Hostname()
+	return isLoopbackHost(parsed.Hostname())
+}
+
+// isLoopbackHost reports whether host names this machine.
+func isLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true
 	}
@@ -110,34 +129,9 @@ func isLoopbackURL(rawURL string) bool {
 // the same file the path named, and the secret is read from that file.
 // A file swapped in after the first check is refused rather than read.
 func readSecret(path string) (string, error) {
-	named, err := os.Stat(path)
+	content, err := readStartupFile(path, secretFileRule)
 	if err != nil {
-		return "", fmt.Errorf("stat LiveKit secret file: %w", err)
-	}
-	if err := checkSecretFile(path, named); err != nil {
 		return "", err
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", fmt.Errorf("open LiveKit secret file: %w", err)
-	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil {
-		return "", fmt.Errorf("stat opened LiveKit secret file: %w", err)
-	}
-	if !os.SameFile(named, opened) {
-		return "", fmt.Errorf("LiveKit secret file %s changed while it was opened", path)
-	}
-	if err := checkSecretFile(path, opened); err != nil {
-		return "", err
-	}
-	content, err := io.ReadAll(io.LimitReader(file, maxSecretFileBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("read LiveKit secret file: %w", err)
-	}
-	if len(content) > maxSecretFileBytes {
-		return "", fmt.Errorf("LiveKit secret file %s holds more than %d bytes", path, maxSecretFileBytes)
 	}
 	secret := strings.TrimRight(string(content), " \t\r\n")
 	if secret == "" {
@@ -146,14 +140,61 @@ func readSecret(path string) (string, error) {
 	return secret, nil
 }
 
-// checkSecretFile refuses a secret file that is not a regular file or
-// that group or others can access.
-func checkSecretFile(path string, info os.FileInfo) error {
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("LiveKit secret file %s is not a regular file", path)
+// fileRule describes one file the process reads at start.
+type fileRule struct {
+	// label names the file in error messages.
+	label string
+	// forbidden holds the permission bits the file must not carry.
+	forbidden os.FileMode
+	// limit bounds the read in bytes.
+	limit int
+}
+
+var secretFileRule = fileRule{label: "LiveKit secret file", forbidden: secretFileModeMask, limit: maxSecretFileBytes}
+
+// readStartupFile reads a file within its rule. The checks run on the
+// path and again on the opened file, as readSecret describes.
+func readStartupFile(path string, rule fileRule) ([]byte, error) {
+	named, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", rule.label, err)
 	}
-	if mode := info.Mode().Perm(); mode&secretFileModeMask != 0 {
-		return fmt.Errorf("LiveKit secret file %s has mode %v; allow access for its owner only", path, mode)
+	if err := checkStartupFile(path, rule, named); err != nil {
+		return nil, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", rule.label, err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat opened %s: %w", rule.label, err)
+	}
+	if !os.SameFile(named, opened) {
+		return nil, fmt.Errorf("%s %s changed while it was opened", rule.label, path)
+	}
+	if err := checkStartupFile(path, rule, opened); err != nil {
+		return nil, err
+	}
+	content, err := io.ReadAll(io.LimitReader(file, int64(rule.limit)+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", rule.label, err)
+	}
+	if len(content) > rule.limit {
+		return nil, fmt.Errorf("%s %s holds more than %d bytes", rule.label, path, rule.limit)
+	}
+	return content, nil
+}
+
+// checkStartupFile refuses a file that is not a regular file or that
+// carries a permission bit its rule forbids.
+func checkStartupFile(path string, rule fileRule, info os.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s %s is not a regular file", rule.label, path)
+	}
+	if mode := info.Mode().Perm(); mode&rule.forbidden != 0 {
+		return fmt.Errorf("%s %s has mode %v; allow access for its owner only", rule.label, path, mode)
 	}
 	return nil
 }
@@ -228,12 +269,47 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var listenerAPI *listenerServer
+	if cfg.listenerAddr != "" {
+		listenerAPI, err = newListenerServer(cfg, service, logger)
+		if err != nil {
+			return err
+		}
+	}
 	logger.Info("event service started", "sweep_interval", admission.ExpirySweepInterval)
-	if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+	if err := runUntilDone(ctx, sweeper, listenerAPI); err != nil {
 		return err
 	}
 	logger.Info("event service stopped")
 	return nil
+}
+
+// runUntilDone runs the sweeper and, when present, the listener API
+// until ctx ends. A listener that fails stops the sweeper too, so the
+// process exits instead of running without its API.
+func runUntilDone(ctx context.Context, sweeper *admission.ExpirySweeper, listenerAPI *listenerServer) error {
+	if listenerAPI == nil {
+		return ignoreCancellation(sweeper.Run(ctx))
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	listenerDone := make(chan error, 1)
+	go func() {
+		err := listenerAPI.run(ctx)
+		cancel()
+		listenerDone <- err
+	}()
+	sweepErr := ignoreCancellation(sweeper.Run(ctx))
+	cancel()
+	return errors.Join(sweepErr, <-listenerDone)
+}
+
+// ignoreCancellation drops the error a clean shutdown produces.
+func ignoreCancellation(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
 
 func main() {
