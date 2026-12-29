@@ -200,11 +200,16 @@ experimental until a human approves them. Approved choices live in
   request, and 90 seconds for an idle connection.
 - A failed round waits for the next poll. A daemon that starts before
   the network is up stays unsynchronized for up to 64 seconds more.
-- The daemon measures elapsed time with the Linux monotonic clock. An
-  NTP daemon that slews the system clock also changes the rate of that
-  clock, possibly beyond the 100 ppm drift bound. The clock also stops
-  while the host sleeps. The uncertainty covers neither case. The
-  controller needs a rule for both, or the daemon needs the raw clock.
+- The daemon measures elapsed time with the raw monotonic clock of
+  Linux (decision of 2026-12-29). A time daemon that slews the system
+  clock does not change its rate. The daemon does not start on another
+  operating system.
+- The raw clock stops while the host sleeps, and the uncertainty does
+  not cover that. The controller must not sleep.
+- The Go runtime clock still drives timers and timeouts.
+- A client of the daemon that uses the Go runtime clock has the same
+  slew problem when it carries an answer forward. The client increment
+  must choose its clock.
 - The daemon refuses to start when others can write the epoch file. It
   keeps the count in that case. It also refuses to start when it cannot
   create a missing epoch file.

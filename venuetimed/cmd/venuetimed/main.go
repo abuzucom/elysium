@@ -22,6 +22,7 @@ import (
 
 	"github.com/abuzucom/elysium/venuetimed/internal/epochfile"
 	"github.com/abuzucom/elysium/venuetimed/internal/ntp"
+	"github.com/abuzucom/elysium/venuetimed/internal/rawclock"
 	"github.com/abuzucom/elysium/venuetimed/internal/venuetime"
 )
 
@@ -126,8 +127,10 @@ func (cfg config) validate() error {
 
 // newPoller connects the NTP client, the estimator, and the epoch file.
 func newPoller(cfg config, logger *slog.Logger) (*poller, error) {
-	start := time.Now()
-	monotonic := func() time.Duration { return time.Since(start) }
+	monotonic, err := rawclock.New()
+	if err != nil {
+		return nil, err
+	}
 	client, err := ntp.NewClient(ntp.Config{
 		Servers:        cfg.ntpServers,
 		MinAgreeing:    cfg.minAgreeing,
