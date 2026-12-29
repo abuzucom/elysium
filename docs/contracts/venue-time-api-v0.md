@@ -1,11 +1,9 @@
 # Venue time API contract, version 0
 
-Status: Draft for review, 2026-12-29. This draft carries no approval.
-No code implements it yet. The active human took eight design
-decisions and answered four contract questions on 2026-12-29. The
-resolved decisions table below records them. No question remains
-open. The contract as a whole still needs approval (bootstrap
-section 5).
+Status: Approved v0 by the active human on 2026-12-29 with the
+resolved decisions below. No code implements it yet. Any change to the
+route, a field, a client rule, or an error code requires new approval
+(bootstrap section 5).
 
 ## Purpose
 
