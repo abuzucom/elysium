@@ -2,9 +2,10 @@
 
 Status: Draft for review, 2026-12-29. This draft carries no approval.
 No code implements it yet. The active human took eight design
-decisions on 2026-12-29. The resolved decisions table below records
-them. Three questions remain open. The contract as a whole still needs
-approval (bootstrap section 5).
+decisions and answered four contract questions on 2026-12-29. The
+resolved decisions table below records them. No question remains
+open. The contract as a whole still needs approval (bootstrap
+section 5).
 
 ## Purpose
 
@@ -55,7 +56,8 @@ interface. `docs/decisions.md` records the choices for them.
 
 A flag names the certificate authority file for client certificates.
 A deployment may pass the venue certificate authority or a narrower
-one.
+one. The daemon accepts every client certificate that chains to it and
+carries the client authentication usage. It keeps no list of clients.
 
 The daemon reads its private key from a file that only its owner may
 read. Each client does the same for its own key.
@@ -74,8 +76,7 @@ Response 200:
   "utc": "2026-12-29T10:12:53.123456789Z",
   "uncertainty_ns": 2500000,
   "source": "ntp",
-  "epoch": 3,
-  "instance": "5f0c6f0d9a3e4b7c8d1e2f3a4b5c6d7e"
+  "epoch": 3
 }
 ```
 
@@ -85,8 +86,7 @@ Response 200:
 | `utc` | instant | The venue UTC estimate at the moment the daemon built the answer. Absent when `state` is `unsynchronized` |
 | `uncertainty_ns` | integer | Bound on the error of `utc`. Absent when `state` is `unsynchronized` |
 | `source` | string | `ntp`, `gps`, or `none`. The source of the latest reference. `none` before the first reference |
-| `epoch` | integer | Counter of continuous timelines within one daemon run. Zero before the first reference. Otherwise 1 or more |
-| `instance` | string | 32 lowercase hex characters, drawn from 16 random bytes at daemon start |
+| `epoch` | integer | Number of the latest continuous timeline. Zero before the first reference ever. Otherwise 1 or more. The count continues across daemon restarts |
 
 The daemon answers 200 in every state. `unsynchronized` is a valid
 answer, not an error.
@@ -103,13 +103,27 @@ answer, not an error.
 - **Uncertainty:** true venue UTC lies within `utc` plus or minus
   `uncertainty_ns`. The bound holds when the agreeing time servers told
   the truth and the oscillator stayed within the drift bound.
-- **Timeline:** `instance` and `epoch` together name one continuous
-  timeline. The epoch increments on a step beyond the step threshold
-  and on a new reference after `unsynchronized`. A daemon restart
-  draws a new instance and starts the epoch again.
+- **Timeline:** `epoch` names one continuous timeline. It increments
+  on a step beyond the step threshold and on a new reference after
+  `unsynchronized`. A restarted daemon starts unsynchronized, so its
+  first reference also starts a new epoch.
 
-A client treats any change of `instance` or `epoch` as a new timeline.
-Instants from two timelines have no ordering guarantee.
+A client treats any change of `epoch` as a new timeline. Instants from
+two timelines have no ordering guarantee. While `state` is
+`unsynchronized`, `epoch` names the latest timeline that existed.
+
+### Epoch persistence
+
+- The daemon keeps the epoch in a file. A flag names the file. Only
+  the daemon's user may write it.
+- The daemon stores a new epoch durably before any answer carries it.
+  When the store fails, the daemon keeps reporting `unsynchronized`.
+- At start, the daemon continues from the stored epoch.
+- When the file is missing or unreadable at start, the daemon creates
+  a new one, starts again at 1, and logs a warning. Epoch numbers can
+  then repeat numbers that clients saw before the loss.
+- The `venue_epoch` field of the PCM provenance contract takes this
+  number unchanged.
 
 ## Client rules
 
@@ -127,15 +141,17 @@ understate its uncertainty.
    TLS handshake stays outside the measured round trip.
 5. **Discard slow answers.** A client discards an answer whose round
    trip exceeds its configured maximum. It counts as a failed request.
-6. **Fail closed.** A client that holds no acceptable answer reports
+6. **Carry forward within the maximum age.** A client may extrapolate
+   its latest accepted answer with its own monotonic clock. It adds
+   its own drift bound times the age of the answer to the uncertainty.
+   It keeps the reported state and epoch.
+7. **Expire old answers.** An answer older than the client's maximum
+   age is no longer acceptable.
+8. **Fail closed.** A client that holds no acceptable answer reports
    venue time as unsynchronized. It never falls back to the system
    clock.
 
-Open question 1 decides whether a client may carry an answer forward
-in time. The proposal: a client may extrapolate an answer with its own
-monotonic clock up to a maximum age. It adds its own drift bound times
-the age to the uncertainty. It keeps the reported state. Beyond the
-maximum age it reports unsynchronized.
+The age of an answer runs from the midpoint of its round trip.
 
 ## Errors
 
@@ -187,8 +203,7 @@ Daemon:
 Client:
 
 - Request interval of 1 second and maximum round trip of 100 ms.
-- Maximum age of 5 seconds and client drift bound of 100 ppm, when
-  open question 1 allows extrapolation.
+- Maximum age of 5 seconds and client drift bound of 100 ppm.
 
 ## Resolved decisions (2026-12-29)
 
@@ -204,37 +219,10 @@ The active human answered these questions on 2026-12-29.
 | Transport | TLS on the services network |
 | Module | A new Go module `venuetimed/`. The estimator moves there from `gateway/`. The sample mapper stays in the gateway |
 | Authentication | Mutual TLS with the private venue certificate authority |
-
-## Open questions
-
-Each question needs an answer before approval.
-
-1. **Extrapolation.** May a client carry an answer forward with its own
-   monotonic clock?
-   - Proposal: yes, up to a maximum age, with the client drift bound
-     added.
-   - Reason: the gateway maps capture time at packet rate. A request
-     per packet is not workable. The event service also survives a
-     short daemon restart.
-   - Alternative: one request per decision. Simpler to reason about.
-     Each token then costs a round trip.
-2. **Client authorization.** Which client certificates may read the
-   time?
-   - Proposal: any certificate under the configured client certificate
-     authority with the client authentication usage.
-   - Reason: the estimate is not secret. The certificate authority file
-     already lets a deployment narrow the set.
-   - Alternative: an additional list of pinned certificate
-     fingerprints, like `-allowed-source` on the gateway.
-3. **Timeline identity across restarts.** How does a client tell that
-   the daemon restarted?
-   - Proposal: the `instance` field above.
-   - Reason: the epoch counter restarts with the daemon. Epoch 1 after
-     a restart is not epoch 1 before it.
-   - Consequence: the approved PCM provenance contract carries one
-     `venue_epoch` number. The gateway must derive it from `instance`
-     and `epoch` in a later increment.
-   - Alternative: the daemon persists its epoch on disk.
+| Extrapolation | A client may carry an answer forward with its own monotonic clock up to a maximum age. It adds its own drift bound |
+| Client authorization | Any certificate under the configured client certificate authority with the client authentication usage. No list of clients |
+| Timeline identity across restarts | The daemon persists the epoch on disk and continues the count after a restart |
+| Lost epoch file | The daemon creates a new file, starts again at 1, and logs a warning |
 
 ## Remaining open items
 
@@ -243,6 +231,9 @@ test setup. Each needs an answer before a venue deployment.
 
 - Issue, delivery, and rotation of the daemon certificate and of each
   client certificate. Certificate enrollment is open for every service.
+- Protection and backup of the epoch file, and the operator procedure
+  after its loss. A repeated epoch number can make two timelines look
+  like one to a client or in stored data.
 - The approved list of time servers for a venue. The bootstrap allows
   only individually approved public Stratum-1 servers.
 - Network rules: the daemon needs NTP toward its servers, and clients
