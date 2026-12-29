@@ -148,8 +148,9 @@ experimental until a human approves them. Approved choices live in
   time daemon module (decision of 2026-12-29). The sample mapper stays
   in `gateway/internal/venuetime`. The daemon runs the estimator.
 - Both packages keep their own copy of three small helpers for drift
-  scaling, UTC checks, and absolute durations. A shared home for them
-  remains open until the daemon client lands in `common/`.
+  scaling, UTC checks, and absolute durations. The daemon client has
+  its own drift scaling, because it rounds up. A shared home for the
+  helpers remains open.
 - Source priority: GPS above NTP. NTP may replace GPS only after GPS
   leaves the fresh window. A correction beyond the step threshold starts
   a new venue epoch instead of silently rewriting the timeline.
@@ -160,9 +161,7 @@ experimental until a human approves them. Approved choices live in
   configured source drift bound.
 - Anchor derivation from abs-capture-time and gateway receive time, and
   network delay estimation, remain open.
-- The client of the daemon remains open
-  (`docs/contracts/venue-time-api-v0.md`). A GPS adapter and RouterOS
-  feasibility remain open.
+- A GPS adapter and RouterOS feasibility remain open.
 
 ## NTP client (experimental configuration and findings)
 
@@ -207,9 +206,6 @@ experimental until a human approves them. Approved choices live in
 - The raw clock stops while the host sleeps, and the uncertainty does
   not cover that. The controller must not sleep.
 - The Go runtime clock still drives timers and timeouts.
-- A client of the daemon that uses the Go runtime clock has the same
-  slew problem when it carries an answer forward. The client increment
-  must choose its clock.
 - The daemon refuses to start when others can write the epoch file. It
   keeps the count in that case. It also refuses to start when it cannot
   create a missing epoch file.
@@ -218,6 +214,22 @@ experimental until a human approves them. Approved choices live in
   with a wrong system clock can refuse valid client certificates.
 - A certificate that names no usage at all passes the standard Go
   check. The daemon refuses it, as the contract requires.
+
+## Venue time client (experimental configuration and findings)
+
+- `common/venueclient` applies client rules 1 to 9 of the contract.
+  Rule 10 stays with the gateway increment, because only a client that
+  maps audio needs it.
+- Client values: one request per second, 2 seconds request timeout,
+  100 ms maximum round trip, 5 seconds maximum age, and a 100 ppm drift
+  bound. They are constants. No flag changes them.
+- The event service reads the daemon with `-venue-time-addr` and three
+  certificate files. It uses the raw clock and then needs Linux.
+- The certificates are read at start. A rotation needs a restart.
+- The event service starts without waiting for the daemon. Approvals
+  and tokens answer `venue_time_unavailable` until the first answer.
+- The event service still compares venue time with the system clock
+  (`-max-clock-offset`).
 
 ## Native lag detection (experimental behavior)
 
@@ -448,10 +460,9 @@ These Gate 0 findings remain unverified.
   from the file named by `-livekit-secret-file`, which only its owner
   may read. `-max-clock-offset` defaults to 5 seconds. The staff API
   creates events. Events live in memory and end with the process.
-- Until the event service has a client of the venue time daemon behind
-  `VenueClock`, the process reports venue time as unsynchronized.
-  Approval, token issuance and the sweep then refuse, and each sweep
-  pass logs that venue time is not usable. `-dev-system-clock` treats the system clock
+- Without `-venue-time-addr`, the process reports venue time as
+  unsynchronized. Approval, token issuance and the sweep then refuse,
+  and each sweep pass logs that venue time is not usable. `-dev-system-clock` treats the system clock
   as synchronized venue UTC for local testing only and logs a warning.
   It refuses to start unless the LiveKit URL is on a loopback host, so a
   dev process can never reach a venue's LiveKit.
@@ -462,8 +473,7 @@ These Gate 0 findings remain unverified.
   runs on the controller's loopback interface. Removing an absent participant counts as success. Checked
   against LiveKit v1.13.11: an absent participant returns not found,
   and a wrong secret returns unauthenticated.
-- Token issuance accepts only a usable venue estimate. The venue time
-  daemon needs a client behind the `VenueClock` interface.
+- Token issuance accepts only a usable venue estimate.
 - Open in later increments: invitation enrollment with email codes,
   staff sign-in, persistent storage, and retention.
 
