@@ -35,6 +35,7 @@ const (
 	ReasonNoSource      Reason = "no_source"
 	ReasonNoCaptureTime Reason = "no_capture_time"
 	ReasonNoVenueTime   Reason = "no_venue_time"
+	ReasonWarmingUp     Reason = "warming_up"
 	ReasonUnreliable    Reason = "unreliable"
 )
 
@@ -54,6 +55,9 @@ type Config struct {
 	DelayBound time.Duration
 	// Window is how long a packet may support the estimate.
 	Window time.Duration
+	// WarmUp is how long packets of a new stream epoch must support the
+	// estimate before the mapping starts. Zero maps at once.
+	WarmUp time.Duration
 	// Holdover is how long the last estimate lives without new support.
 	Holdover time.Duration
 	// MaxUncertainty makes the mapping unreliable once reached.
@@ -67,6 +71,8 @@ func (cfg Config) validate() error {
 	switch {
 	case cfg.JumpLimit <= 0 || cfg.DelayBound <= 0 || cfg.Window <= 0 || cfg.MaxUncertainty <= 0:
 		return fmt.Errorf("%w: jump limit, delay bound, window, and uncertainty limit must be positive", ErrInvalidConfig)
+	case cfg.WarmUp < 0 || cfg.WarmUp > cfg.Window:
+		return fmt.Errorf("%w: warm-up must be zero to the window", ErrInvalidConfig)
 	case cfg.Holdover < cfg.Window:
 		return fmt.Errorf("%w: holdover below window", ErrInvalidConfig)
 	case cfg.SourceDriftPPM > partsPerMillion:
@@ -156,11 +162,13 @@ type Mapper struct {
 
 	// The fields below belong to the current stream epoch. reference is
 	// the first capture time.
-	hasCapture  bool
-	reference   uint64
-	lastCapture time.Duration
-	newest      uint64
-	newestRTP   int64
+	hasCapture bool
+	reference  uint64
+	// supportedSince is the arrival of the first supporting packet.
+	supportedSince time.Duration
+	lastCapture    time.Duration
+	newest         uint64
+	newestRTP      int64
 	// supports holds candidates for the least lag, oldest first, with
 	// rising lag. The first one is the least.
 	supports []support
@@ -287,6 +295,7 @@ func (m *Mapper) trackCaptureLocked(packet Packet, extended int64) {
 	if !m.hasCapture {
 		m.hasCapture = true
 		m.reference, m.newest, m.newestRTP = packet.Capture, packet.Capture, extended
+		m.supportedSince = packet.Arrival
 	}
 	if extended > m.newestRTP {
 		m.newest, m.newestRTP = packet.Capture, extended
@@ -338,6 +347,8 @@ func (m *Mapper) assessLocked(at time.Duration, venue Venue) Status {
 		return unmapped(ReasonNoCaptureTime)
 	case !venue.Valid:
 		return unmapped(ReasonNoVenueTime)
+	case m.cfg.WarmUp > 0 && m.lastCapture-m.supportedSince < m.cfg.WarmUp:
+		return unmapped(ReasonWarmingUp)
 	}
 	least := m.supports[0]
 	halfBound := m.cfg.DelayBound - m.cfg.DelayBound/2

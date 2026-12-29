@@ -3,7 +3,8 @@
 Status: Approved v0 by the active human on 2026-12-29 with the
 resolved decisions below. No code implements it yet. Any change to the
 offset rule, a field, a receiver rule, or a reason requires new
-approval (bootstrap section 5).
+approval (bootstrap section 5). Amendment A1, approved by the active
+human on 2026-12-29, adds a warm-up and the reason `warming_up`.
 
 ## Purpose
 
@@ -62,6 +63,9 @@ A phone needs these rules to read the uncertainty.
 - The uncertainty is half the delay bound, plus the uncertainty of
   venue time, plus the drift bound of the source clock over the age of
   the smallest value.
+- After the start of a stream epoch, packets support the estimate for
+  a warm-up of one second before the mapping starts (amendment A1).
+  Until then, one slow start could make the uncertainty too small.
 - The bound must cover all constant delay before the packet leaves the
   source, such as capture buffers and encoding. Delay beyond the bound
   makes the uncertainty too small. The gateway cannot detect that.
@@ -111,6 +115,7 @@ offset within the window.
 | `no_source` | No source feeds the program |
 | `no_capture_time` | The source sends no capture time |
 | `no_venue_time` | Venue time is unsynchronized |
+| `warming_up` | The stream epoch is too young for a safe estimate (amendment A1) |
 | `unreliable` | The uncertainty is 100 ms or more, the unreliable level of D-021 |
 
 Durations stay below 2^53 nanoseconds. Receivers ignore unknown
@@ -165,10 +170,12 @@ whose clock runs ahead.
 
 ## Experimental configuration
 
-These values are experimental. `docs/backlog.md` gains each value when the implementation lands.
+These values are experimental. `docs/backlog.md` gains each value
+when the implementation lands.
 
 - Jump limit of 20 ms, delay bound of 20 ms, window of 10 seconds, and
   holdover of 60 seconds.
+- Warm-up of 1 second.
 - Repetition once per second and the 5 second limit of receiver
   rule 4.
 - Drift bound of the source clock: open. The implementation proposes
@@ -191,6 +198,12 @@ The active human answered these questions on 2026-12-29.
 | Epoch number | Both. `timeline` decides about breaks. `venue_epoch` fills the field of the PCM provenance contract |
 | Match limit | A message covers packets up to 5 seconds after `seen_capture` |
 | Message authentication | The phone trusts the sender identity from the LiveKit server. The gateway signs nothing |
+
+## Amendments
+
+| Amendment | Approved | Change |
+| --- | --- | --- |
+| A1 | 2026-12-29 | A new stream epoch stays unmapped for a warm-up of one second. The new reason `warming_up` reports it. No other field or rule changes |
 
 ## Remaining open items
 

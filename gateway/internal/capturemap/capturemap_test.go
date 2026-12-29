@@ -311,6 +311,8 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		"no delay bound":        func(c *Config) { c.DelayBound = 0 },
 		"no window":             func(c *Config) { c.Window = 0 },
 		"holdover below window": func(c *Config) { c.Holdover = c.Window - 1 },
+		"negative warm-up":      func(c *Config) { c.WarmUp = -1 },
+		"warm-up above window":  func(c *Config) { c.WarmUp = c.Window + 1 },
 		"no uncertainty limit":  func(c *Config) { c.MaxUncertainty = 0 },
 		"drift too large":       func(c *Config) { c.SourceDriftPPM = 1_000_001 },
 	}
@@ -334,4 +336,64 @@ func TestUncertaintyGrowsWithSourceDrift(t *testing.T) {
 	if got := w.mapper.Status(at, w.venue).Uncertainty; got != first+5*time.Millisecond {
 		t.Fatalf("uncertainty %v after 50 s of silence, want %v", got, first+5*time.Millisecond)
 	}
+}
+
+func newWarmUpWorld(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	cfg := testConfig()
+	cfg.WarmUp = time.Second
+	mapper, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	mapper.StartSource()
+	w.mapper = mapper
+	return w
+}
+
+// wantWarmUp checks one second of warm-up and the mapping after it.
+func (w *world) wantWarmUp(stream uint64) {
+	w.t.Helper()
+	for range 100 {
+		want(w.t, w.send().Status, StateUnmapped, ReasonWarmingUp, stream, 1)
+	}
+	start := w.captureClock()
+	got := w.send().Status
+	want(w.t, got, StateMapped, "", stream, 1)
+	if got.FromCapture != start {
+		w.t.Fatalf("mapped range starts at %x, want %x", got.FromCapture, start)
+	}
+}
+
+func TestWarmUpDelaysMapping(t *testing.T) {
+	w := newWarmUpWorld(t)
+	w.wantWarmUp(1)
+	w.sendFor(time.Second)
+	// A step of the source clock discards the estimate.
+	w.skew += time.Hour
+	w.wantWarmUp(2)
+	w.mapper.EndSource()
+	w.mapper.StartSource()
+	w.wantWarmUp(3)
+}
+
+// Early packets beyond the delay bound must not reach a phone, and the
+// correction during the warm-up breaks no timeline.
+func TestWarmUpHidesSlowStart(t *testing.T) {
+	w := newWarmUpWorld(t)
+	w.delay = 200 * time.Millisecond
+	w.sendFor(500 * time.Millisecond)
+	w.delay = 10 * time.Millisecond
+	want(t, w.sendFor(time.Second).Status, StateMapped, "", 1, 1)
+}
+
+func TestWarmUpReportsMissingVenueTimeFirst(t *testing.T) {
+	w := newWarmUpWorld(t)
+	w.venue.Valid = false
+	want(t, w.send().Status, StateUnmapped, ReasonNoVenueTime, 1, 0)
+	// Packets support the estimate meanwhile.
+	w.sendFor(time.Second)
+	w.venue.Valid = true
+	want(t, w.send().Status, StateMapped, "", 1, 1)
 }

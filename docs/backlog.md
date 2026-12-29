@@ -146,10 +146,9 @@ experimental until a human approves them. Approved choices live in
   does not use it yet.
 - Ingest stamps the arrival when it takes a packet from the socket.
   Time in the socket buffer counts as network delay.
-- The first packets of a source support the estimate alone. When all of
-  them arrive later than the delay bound allows, the stated uncertainty
-  is too small until a faster packet arrives. A warm-up rule remains
-  open.
+- Each stream epoch stays unmapped for a warm-up of 1 second. When no
+  packet of that second arrives within the delay bound, the stated
+  uncertainty is still too small until a faster packet arrives.
 - A correction of the estimate above the jump limit starts a timeline,
   like a jump of venue time does.
 - A source clock that steps against RTP time by more than the jump
