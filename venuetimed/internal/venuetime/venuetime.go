@@ -25,9 +25,9 @@ var (
 
 const partsPerMillion = 1_000_000
 
-// scaleByPPM returns d scaled by ppm parts per million, truncated. The
+// ScaleByPPM returns d scaled by ppm parts per million, truncated. The
 // split multiplication cannot overflow for ppm up to one million.
-func scaleByPPM(d time.Duration, ppm uint32) time.Duration {
+func ScaleByPPM(d time.Duration, ppm uint32) time.Duration {
 	whole, rest := int64(d)/partsPerMillion, int64(d)%partsPerMillion
 	scale := int64(ppm)
 	return time.Duration(whole*scale + rest*scale/partsPerMillion)

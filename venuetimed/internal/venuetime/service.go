@@ -156,7 +156,7 @@ func (s *Service) estimateLocked(at time.Duration) Estimate {
 	}
 	return Estimate{
 		UTC:         s.ref.UTC.Add(elapsed),
-		Uncertainty: s.ref.Uncertainty + scaleByPPM(elapsed, s.cfg.MaxDriftPPM),
+		Uncertainty: s.ref.Uncertainty + ScaleByPPM(elapsed, s.cfg.MaxDriftPPM),
 		State:       state,
 		Source:      s.ref.Source,
 		Epoch:       s.epoch,

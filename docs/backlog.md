@@ -160,9 +160,33 @@ experimental until a human approves them. Approved choices live in
   configured source drift bound.
 - Anchor derivation from abs-capture-time and gateway receive time, and
   network delay estimation, remain open.
-- The NTP client, the daemon program, and its client remain open
+- The daemon program and its client remain open
   (`docs/contracts/venue-time-api-v0.md`). A GPS adapter and RouterOS
   feasibility remain open.
+
+## NTP client (experimental configuration and findings)
+
+- `venuetimed/internal/ntp` asks every configured server once per round
+  and returns one reference. No program runs it yet.
+- The round timeout and the uncertainty limit need values from the
+  daemon increment. The decision of 2026-12-29 names neither. The
+  uncertainty limit bounds each answer and the agreed result.
+- Servers agree when their uncertainty intervals share an instant. The
+  largest agreeing group wins. When groups tie, the result spans all of
+  them. A span beyond the uncertainty limit fails the round.
+- With a minimum of 1, one server that agrees with no other can still
+  fail the round or widen the result. It cannot win a far split alone.
+- The client never reads the system clock. It resolves the 32-bit NTP
+  seconds against 2026-01-01 and accepts instants for 50 years from
+  then. A server at the Unix epoch falls outside that window.
+- Plain NTP carries no authentication. A random cookie rejects forgers
+  that do not see the request. An attacker on the path to enough
+  servers can still shift venue time.
+- A kiss-o'-death answer fails that server for the round and reports
+  its code. The daemon loop must slow down on RATE and stop asking on
+  DENY and RSTR.
+- Behavior around a leap second remains open. Servers that smear the
+  leap can disagree with servers that step.
 
 ## Native lag detection (experimental behavior)
 
