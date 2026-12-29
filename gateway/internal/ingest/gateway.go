@@ -37,6 +37,9 @@ type GatewayConfig struct {
 	// sends no DTLS close, so without it the session and its slot stay
 	// until the gateway closes. Zero turns the timeout off.
 	IdleTimeout time.Duration
+	// Monotonic stamps the arrival of each packet. Nil leaves the stamps
+	// at zero.
+	Monotonic func() time.Duration
 }
 
 func (cfg GatewayConfig) validate() error {
@@ -305,7 +308,8 @@ func (g *Gateway) newSession(peer *gatewayPeer, conn *dtls.Conn) (*Session, erro
 		fingerprint: fingerprint,
 		remote:      peer.remote,
 		srtp:        contexts.remote,
-		packets:     make(chan *rtp.Packet, g.cfg.QueuePackets),
+		packets:     make(chan Packet, g.cfg.QueuePackets),
+		monotonic:   g.cfg.Monotonic,
 		done:        make(chan struct{}),
 		closeConn:   conn.Close,
 	}, nil
@@ -344,8 +348,10 @@ type Session struct {
 	remote      *net.UDPAddr
 	// srtp is used only by the gateway read loop.
 	srtp    *srtp.Context
-	packets chan *rtp.Packet
-	dropped atomic.Uint64
+	packets chan Packet
+	// monotonic stamps arrivals. Nil leaves them at zero.
+	monotonic func() time.Duration
+	dropped   atomic.Uint64
 
 	// idle fires when no authenticated RTP arrives within idleTimeout.
 	// It stays nil when the gateway sets no idle timeout. Both fields
@@ -405,9 +411,24 @@ func (s *Session) RemoteAddr() *net.UDPAddr { return s.remote }
 // to parse, or overflowed the session queue.
 func (s *Session) DroppedPackets() uint64 { return s.dropped.Load() }
 
-// ReadRTP returns the next authenticated RTP packet. Queued packets stay
-// readable after the session closes.
+// Packet is one authenticated RTP packet with its arrival.
+type Packet struct {
+	RTP *rtp.Packet
+	// Arrival is the reading of GatewayConfig.Monotonic when the gateway
+	// took the packet from its socket. Time in the socket buffer comes on
+	// top and stays unknown.
+	Arrival time.Duration
+}
+
+// ReadRTP returns the RTP packet of ReadPacket without its arrival.
 func (s *Session) ReadRTP(ctx context.Context) (*rtp.Packet, error) {
+	packet, err := s.ReadPacket(ctx)
+	return packet.RTP, err
+}
+
+// ReadPacket returns the next authenticated RTP packet. Queued packets stay
+// readable after the session closes.
+func (s *Session) ReadPacket(ctx context.Context) (Packet, error) {
 	select {
 	case packet := <-s.packets:
 		return packet, nil
@@ -417,14 +438,18 @@ func (s *Session) ReadRTP(ctx context.Context) (*rtp.Packet, error) {
 	case packet := <-s.packets:
 		return packet, nil
 	case <-s.done:
-		return nil, ErrClosed
+		return Packet{}, ErrClosed
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return Packet{}, ctx.Err()
 	}
 }
 
 // receive authenticates, decrypts, and queues one SRTP datagram.
 func (s *Session) receive(datagram []byte) {
+	var arrival time.Duration
+	if s.monotonic != nil {
+		arrival = s.monotonic()
+	}
 	plaintext, err := s.srtp.DecryptRTP(nil, datagram, nil)
 	if err != nil {
 		s.dropped.Add(1)
@@ -441,7 +466,7 @@ func (s *Session) receive(datagram []byte) {
 		return
 	}
 	select {
-	case s.packets <- packet:
+	case s.packets <- Packet{RTP: packet, Arrival: arrival}:
 	default:
 		s.dropped.Add(1)
 	}

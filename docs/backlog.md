@@ -139,6 +139,33 @@ experimental until a human approves them. Approved choices live in
   resolve the era from its own clock.
 - A DJ-computer source program and its Opus encoder remain open.
 
+## Capture time mapping (experimental configuration and findings)
+
+- `gateway/internal/capturemap` implements the offset rule and the
+  states of `docs/contracts/mapping-quality-v0.md`. The gateway process
+  does not use it yet.
+- Ingest stamps the arrival when it takes a packet from the socket.
+  Time in the socket buffer counts as network delay.
+- The first packets of a source support the estimate alone. When all of
+  them arrive later than the delay bound allows, the stated uncertainty
+  is too small until a faster packet arrives. A warm-up rule remains
+  open.
+- A correction of the estimate above the jump limit starts a timeline,
+  like a jump of venue time does.
+- A source clock that steps against RTP time by more than the jump
+  limit starts a stream epoch. A smaller step stays unnoticed. After a
+  small step back, the mapping is wrong by that step for up to one
+  window, and the uncertainty does not cover it.
+- The holdover limit of the mapping covers missing packets only. When
+  the venue time daemon is in holdover, its own limit and the 100 ms
+  uncertainty limit apply.
+- A packet without capture time carries no offset. It does not change
+  the state while other packets of the source carry capture time.
+- The RTP reorder window and the forward jump limit still need values
+  from the wiring increment.
+- `gateway/internal/venuetime`, the earlier sample mapper, has no user.
+  The contract maps capture time directly. Removal needs a decision.
+
 ## Venue time and sample mapping (experimental configuration)
 
 - Fresh limit, holdover limit, maximum oscillator drift, and step
