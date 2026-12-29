@@ -163,6 +163,16 @@ func (p *Publisher) WriteRTP(packet *rtp.Packet) error {
 	return p.track.WriteRTP(packet, nil)
 }
 
+// SendData sends one reliable data message to every participant. It may
+// block while the data connection of the room comes up.
+func (p *Publisher) SendData(topic string, payload []byte) error {
+	err := p.room.LocalParticipant.PublishData(payload, lksdk.WithDataPublishTopic(topic), lksdk.WithDataPublishReliable(true))
+	if err != nil {
+		return fmt.Errorf("publish: send data: %w", err)
+	}
+	return nil
+}
+
 // Lost returns a channel that closes at the first sign that the room
 // connection is gone: when LiveKit stops answering, when another
 // participant takes the identity, and after Close.

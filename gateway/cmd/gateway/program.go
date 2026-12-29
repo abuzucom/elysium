@@ -58,6 +58,13 @@ type acceptResult struct {
 // when the publisher loses its room, when a write to the publisher fails,
 // and when the acceptor fails.
 func forwardProgram(ctx context.Context, acceptor sessionAcceptor, publisher programPublisher, logger *slog.Logger) error {
+	return forwardMappedProgram(ctx, acceptor, publisher, nil, logger)
+}
+
+// forwardMappedProgram is forwardProgram with a capture time mapping. A
+// nil mapping passes packets through unchanged.
+func forwardMappedProgram(ctx context.Context, acceptor sessionAcceptor, publisher programPublisher,
+	mapping *mapping, logger *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	accepted := make(chan acceptResult)
 	acceptDone := make(chan struct{})
@@ -65,7 +72,7 @@ func forwardProgram(ctx context.Context, acceptor sessionAcceptor, publisher pro
 		defer close(acceptDone)
 		acceptSessions(ctx, acceptor, accepted)
 	}()
-	program := &program{publisher: publisher, logger: logger}
+	program := &program{publisher: publisher, mapping: mapping, logger: logger}
 	err := program.run(ctx, accepted)
 	// The accept loop must end before the caller closes the gateway.
 	cancel()
@@ -92,7 +99,9 @@ func acceptSessions(ctx context.Context, acceptor sessionAcceptor, accepted chan
 // program holds the one session that currently feeds the publisher.
 type program struct {
 	publisher programPublisher
-	logger    *slog.Logger
+	// mapping is nil without a venue time daemon.
+	mapping *mapping
+	logger  *slog.Logger
 	// current is nil while no source feeds the program.
 	current *forwarding
 }
@@ -141,13 +150,24 @@ func (p *program) handleAccept(ctx context.Context, result acceptResult) error {
 	p.stopCurrent(reasonReplaced)
 	forwardCtx, cancel := context.WithCancel(ctx)
 	started := &forwarding{session: result.session, cancel: cancel, done: make(chan error, 1)}
-	go func() { started.done <- publish.Forward(forwardCtx, started.session, p.publisher) }()
+	reader := p.startReader(started.session)
+	go func() { started.done <- publish.Forward(forwardCtx, reader, p.publisher) }()
 	p.current = started
 	p.logger.Info("source connected",
 		"source", started.session.SourceFingerprint().Hex(),
 		"remote", started.session.RemoteAddr().String(),
 	)
 	return nil
+}
+
+// startReader returns the reader of a new session and announces the
+// source to the mapping.
+func (p *program) startReader(session *ingest.Session) publish.RTPReader {
+	if p.mapping == nil {
+		return session
+	}
+	p.mapping.startSource()
+	return mappedReader{session: session, mapping: p.mapping}
 }
 
 // handleForwardEnd runs when the current forwarding stopped by itself. A
@@ -163,12 +183,12 @@ func (p *program) handleForwardEnd(ctx context.Context, err error) error {
 		if ended.session.EndedIdle() {
 			reason = reasonIdle
 		}
-		p.logEnd(ended.session, reason)
+		p.finish(ended.session, reason)
 		return nil
 	}
 	// The session ends either way. A close error is not actionable.
 	_ = ended.session.Close()
-	p.logEnd(ended.session, reasonShutdown)
+	p.finish(ended.session, reasonShutdown)
 	if ctx.Err() != nil {
 		// The process is stopping, and the forwarding noticed first. The
 		// loop returns on its next turn.
@@ -189,10 +209,15 @@ func (p *program) stopCurrent(reason string) {
 	// The session ends either way. A close error is not actionable.
 	_ = stopped.session.Close()
 	<-stopped.done
-	p.logEnd(stopped.session, reason)
+	p.finish(stopped.session, reason)
 }
 
-func (p *program) logEnd(session *ingest.Session, reason string) {
+// finish logs the end of a session and tells the mapping. The forwarding
+// of the session has stopped by then.
+func (p *program) finish(session *ingest.Session, reason string) {
+	if p.mapping != nil {
+		p.mapping.endSource()
+	}
 	p.logger.Info("source session ended",
 		"reason", reason,
 		"source", session.SourceFingerprint().Hex(),

@@ -265,21 +265,27 @@ func (c *Client) continuesLocked(answer observation) bool {
 	return answer.utc.Sub(utc).Abs() <= uncertainty+answer.uncertainty
 }
 
-// carryLocked extrapolates the latest usable answer to a later reading.
+// carryLocked extrapolates the latest usable answer to another reading.
 func (c *Client) carryLocked(at time.Duration) (time.Time, time.Duration) {
 	age := at - c.usable.at
-	return c.usable.utc.Add(age), c.usable.uncertainty + driftOver(age, c.cfg.MaxDriftPPM)
+	return c.usable.utc.Add(age), c.usable.uncertainty + driftOver(age.Abs(), c.cfg.MaxDriftPPM)
 }
 
 // Now returns venue time now, carried forward from the latest answer.
 func (c *Client) Now() Estimate {
-	now := c.cfg.Monotonic()
+	return c.At(c.cfg.Monotonic())
+}
+
+// At returns venue time at a reading of the configured clock. The
+// reading may lie shortly before the latest answer, for example for an
+// event that waited in a queue.
+func (c *Client) At(at time.Duration) Estimate {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.hasUsable || c.lost || now-c.usable.at > c.cfg.MaxAge {
+	if !c.hasUsable || c.lost || (at-c.usable.at).Abs() > c.cfg.MaxAge {
 		return Estimate{}
 	}
-	utc, uncertainty := c.carryLocked(now)
+	utc, uncertainty := c.carryLocked(at)
 	return Estimate{
 		UTC:         utc,
 		Uncertainty: uncertainty,

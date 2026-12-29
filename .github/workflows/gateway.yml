@@ -6,6 +6,8 @@ on:
       - "gateway/**"
       # gateway imports the shared module through a replace directive.
       - "common/**"
+      # The end-to-end tests build and run the venue time daemon.
+      - "venuetimed/**"
       - ".github/workflows/gateway.yml"
   push:
     branches:
@@ -13,6 +15,8 @@ on:
     paths:
       - "gateway/**"
       - "common/**"
+      # The end-to-end tests build and run the venue time daemon.
+      - "venuetimed/**"
       - ".github/workflows/gateway.yml"
 
 permissions:

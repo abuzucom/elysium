@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/abuzucom/elysium/common/startupfile"
+	"github.com/abuzucom/elysium/common/venueclient"
 	"github.com/abuzucom/elysium/gateway/internal/certfile"
 	"github.com/abuzucom/elysium/gateway/internal/ingest"
 	"github.com/abuzucom/elysium/gateway/internal/publish"
@@ -116,6 +117,14 @@ type config struct {
 	maxSources           int
 	queuePackets         int
 	idleTimeout          time.Duration
+	// venueTimeAddr is the venue time daemon. Empty turns the mapping of
+	// capture time off, and packets pass through unchanged.
+	venueTimeAddr     string
+	venueTimeFiles    venueclient.Files
+	mappingJumpLimit  time.Duration
+	mappingDelayBound time.Duration
+	mappingWindow     time.Duration
+	mappingHoldover   time.Duration
 }
 
 // parseConfig reads the flags. The LiveKit API secret is never a flag. It
@@ -142,6 +151,22 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.IntVar(&cfg.queuePackets, "queue-packets", defaultQueuePackets, "RTP packets buffered per source before drops")
 	flags.DurationVar(&cfg.idleTimeout, "idle-timeout", defaultIdleTimeout,
 		"time without authenticated RTP after which a source session closes")
+	flags.StringVar(&cfg.venueTimeAddr, "venue-time-addr", "",
+		"host:port of the venue time daemon; empty passes capture time through unmapped")
+	flags.StringVar(&cfg.venueTimeFiles.Cert, "venue-time-cert-file", "",
+		"PEM client certificate for the venue time daemon (required with -venue-time-addr)")
+	flags.StringVar(&cfg.venueTimeFiles.Key, "venue-time-key-file", "",
+		"PEM private key of that certificate, readable by its owner only (required with -venue-time-addr)")
+	flags.StringVar(&cfg.venueTimeFiles.CA, "venue-time-ca-file", "",
+		"PEM certificate authority of the venue time daemon (required with -venue-time-addr)")
+	flags.DurationVar(&cfg.mappingJumpLimit, "mapping-jump-limit", defaultMappingJumpLimit,
+		"largest change of the capture mapping within one timeline")
+	flags.DurationVar(&cfg.mappingDelayBound, "mapping-delay-bound", defaultMappingDelayBound,
+		"largest delay from capture to arrival of the least delayed packets")
+	flags.DurationVar(&cfg.mappingWindow, "mapping-window", defaultMappingWindow,
+		"time that a packet supports the capture mapping")
+	flags.DurationVar(&cfg.mappingHoldover, "mapping-holdover", defaultMappingHoldover,
+		"time that the capture mapping lives without new packets")
 	if err := flags.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -188,6 +213,9 @@ func (cfg config) validate() error {
 		return fmt.Errorf("-room must be an event identifier of %d lowercase hex characters", roomIDLength)
 	}
 	if err := validateLiveKitURL(cfg.liveKitURL); err != nil {
+		return err
+	}
+	if err := validateMappingFlags(cfg); err != nil {
 		return err
 	}
 	switch {
@@ -268,7 +296,7 @@ func loadCertificate(certFile, keyFile string) (tls.Certificate, error) {
 }
 
 // listenIngest binds the ingest address with the configured limits.
-func listenIngest(cfg config, certificate tls.Certificate) (*ingest.Gateway, error) {
+func listenIngest(cfg config, certificate tls.Certificate, monotonic func() time.Duration) (*ingest.Gateway, error) {
 	addr, err := net.ResolveUDPAddr("udp", cfg.listenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("resolve -listen-addr: %w", err)
@@ -280,6 +308,7 @@ func listenIngest(cfg config, certificate tls.Certificate) (*ingest.Gateway, err
 		MaxSources:       cfg.maxSources,
 		QueuePackets:     cfg.queuePackets,
 		IdleTimeout:      cfg.idleTimeout,
+		Monotonic:        monotonic,
 	})
 }
 
@@ -300,7 +329,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, connect connectFu
 	if err != nil {
 		return err
 	}
-	gateway, err := listenIngest(cfg, certificate)
+	venue, err := newVenueTime(cfg, logger)
+	if err != nil {
+		return err
+	}
+	gateway, err := listenIngest(cfg, certificate, venue.monotonic)
 	if err != nil {
 		return err
 	}
@@ -316,6 +349,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, connect connectFu
 	if err != nil {
 		return errors.Join(fmt.Errorf("connect to LiveKit: %w", err), gateway.Close())
 	}
+	mapping, err := venue.newMapping(cfg, publisher, logger)
+	if err != nil {
+		publisher.Close()
+		return errors.Join(err, gateway.Close())
+	}
 	// Sources pin the gateway by this fingerprint.
 	logger.Info("gateway started",
 		"addr", gateway.Addr().String(),
@@ -324,8 +362,12 @@ func run(ctx context.Context, args []string, stderr io.Writer, connect connectFu
 		"max_sources", cfg.maxSources,
 		"idle_timeout", cfg.idleTimeout,
 	)
-	runErr := forwardProgram(ctx, gateway, publisher, logger)
+	stopMapping := venue.start(ctx, mapping)
+	runErr := forwardMappedProgram(ctx, gateway, publisher, mapping, logger)
+	// A message that waits for the data channel ends with the room, so
+	// the publisher closes first.
 	publisher.Close()
+	stopMapping()
 	closeErr := gateway.Close()
 	if runErr != nil || closeErr != nil {
 		return errors.Join(runErr, closeErr)

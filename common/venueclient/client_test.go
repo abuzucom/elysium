@@ -332,3 +332,19 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		})
 	}
 }
+
+// A packet may arrive before the latest answer and be mapped after it.
+func TestAtCarriesBothWays(t *testing.T) {
+	d := startDaemon(t)
+	d.roundTrip = 0
+	d.synced("synchronized", testUTC, 2*time.Millisecond, 3)
+	client := newClient(t, d.config())
+	refresh(t, client)
+	for _, age := range []time.Duration{-time.Second, 0, time.Second} {
+		want := Estimate{UTC: testUTC.Add(age), Uncertainty: 2*time.Millisecond + age.Abs()/10_000,
+			State: StateSynchronized, Epoch: 3, Timeline: 1}
+		if got := client.At(d.monotonic() + age); got != want {
+			t.Fatalf("At(%v) = %+v, want %+v", age, got, want)
+		}
+	}
+}

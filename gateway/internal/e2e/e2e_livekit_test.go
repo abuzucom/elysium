@@ -322,8 +322,8 @@ type venue struct {
 }
 
 // startVenue starts LiveKit and the gateway program with sourceCount
-// pinned test sources.
-func startVenue(t *testing.T, sourceCount int) *venue {
+// pinned test sources and extra gateway flags.
+func startVenue(t *testing.T, sourceCount int, gatewayArgs ...string) *venue {
 	t.Helper()
 	gatewayPath, sourcePath := buildPrograms(t)
 	v := &venue{server: startLiveKit(t), room: randomHex(t, 16), sourcePath: sourcePath}
@@ -351,7 +351,7 @@ func startVenue(t *testing.T, sourceCount int) *venue {
 		v.sources = append(v.sources, files)
 		args = append(args, "-allowed-source", files.fingerprint)
 	}
-	v.gateway = start(t, "gateway", gatewayPath, args...)
+	v.gateway = start(t, "gateway", gatewayPath, append(args, gatewayArgs...)...)
 	v.gatewayAddr = v.gateway.waitForLog(t, startedLine)[1]
 	v.gatewayFingerprint = v.gateway.waitForLog(t, fingerprint)[1]
 	return v
@@ -382,6 +382,14 @@ type heard struct {
 type listener struct {
 	packets chan heard
 	actID   uint8
+	// data holds the user data messages of the room.
+	data chan heardData
+}
+
+// heardData is one data message with its sender as LiveKit reports it.
+type heardData struct {
+	sender, topic string
+	payload       []byte
 }
 
 // listen joins the room and reads the program track. The reader ends
@@ -393,7 +401,13 @@ func (v *venue) listen(t *testing.T) *listener {
 		publication *lksdk.RemoteTrackPublication
 	}
 	subscribed := make(chan subscription, 1)
+	data := make(chan heardData, 256)
 	callback := lksdk.NewRoomCallback()
+	callback.OnDataPacket = func(packet lksdk.DataPacket, params lksdk.DataReceiveParams) {
+		if user, ok := packet.(*lksdk.UserDataPacket); ok {
+			data <- heardData{sender: params.SenderIdentity, topic: user.Topic, payload: user.Payload}
+		}
+	}
 	callback.OnTrackSubscribed = func(track *webrtc.TrackRemote, publication *lksdk.RemoteTrackPublication, _ *lksdk.RemoteParticipant) {
 		select {
 		case subscribed <- subscription{track: track, publication: publication}:
@@ -416,7 +430,7 @@ func (v *venue) listen(t *testing.T) *listener {
 	case <-time.After(subscribeTimeout):
 		t.Fatalf("no track subscribed within %v", subscribeTimeout)
 	}
-	l := &listener{packets: make(chan heard, 4096)}
+	l := &listener{packets: make(chan heard, 4096), data: data}
 	for _, extension := range sub.publication.Receiver().GetParameters().HeaderExtensions {
 		if extension.URI == rtptime.AbsCaptureTimeURI {
 			l.actID = uint8(extension.ID)
