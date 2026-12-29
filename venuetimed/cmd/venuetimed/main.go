@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/abuzucom/elysium/common/rawclock"
 	"github.com/abuzucom/elysium/venuetimed/internal/epochfile"
 	"github.com/abuzucom/elysium/venuetimed/internal/ntp"
-	"github.com/abuzucom/elysium/venuetimed/internal/rawclock"
 	"github.com/abuzucom/elysium/venuetimed/internal/venuetime"
 )
 
