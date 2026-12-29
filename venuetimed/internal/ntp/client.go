@@ -34,6 +34,12 @@ var (
 	// ErrDuplicate marks a server whose address another configured
 	// server already uses. One server must not count twice.
 	ErrDuplicate = errors.New("ntp: address already used by another configured server")
+	// ErrStopped marks a server that refused service (DENY, RSTR). The
+	// client does not ask it again.
+	ErrStopped = errors.New("ntp: server refused service earlier")
+	// ErrSlowed marks a round that skips a server, because the server
+	// asked for fewer requests (RATE).
+	ErrSlowed = errors.New("ntp: round skipped at the request of the server")
 )
 
 const (
@@ -42,6 +48,8 @@ const (
 	// ignores them.
 	readBufferBytes = 1024
 	maxPPM          = 1_000_000
+	// maxSkippedRounds bounds the gap that RATE answers build up.
+	maxSkippedRounds = 15
 )
 
 // KissError reports a kiss-o'-death answer. The server asks the client
@@ -126,8 +134,49 @@ type Round struct {
 	Results []Result
 }
 
-// Client polls a fixed set of NTP servers.
-type Client struct{ cfg Config }
+// pace holds what one server asked for in kiss-o'-death answers. RFC
+// 5905 section 7.4 lets a client never return to a higher rate.
+type pace struct {
+	stopped bool
+	// gap is the number of rounds to skip after each request.
+	gap int
+	// skip counts the rounds left to skip now.
+	skip int
+}
+
+// next returns nil when the server may be asked in this round.
+func (p *pace) next() error {
+	if p.stopped {
+		return ErrStopped
+	}
+	if p.skip > 0 {
+		p.skip--
+		return ErrSlowed
+	}
+	return nil
+}
+
+// note applies the outcome of one request.
+func (p *pace) note(err error) {
+	var kiss *KissError
+	if errors.As(err, &kiss) {
+		switch kiss.Code {
+		case "DENY", "RSTR":
+			p.stopped = true
+		case "RATE":
+			p.gap = min(2*p.gap+1, maxSkippedRounds)
+		}
+	}
+	p.skip = p.gap
+}
+
+// Client polls a fixed set of NTP servers. Rounds never overlap.
+type Client struct {
+	cfg Config
+
+	mu    sync.Mutex
+	paces []pace
+}
 
 // NewClient validates cfg and returns a client. It sends nothing.
 func NewClient(cfg Config) (*Client, error) {
@@ -135,22 +184,30 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, err
 	}
 	cfg.Servers = slices.Clone(cfg.Servers)
-	return &Client{cfg: cfg}, nil
+	return &Client{cfg: cfg, paces: make([]pace, len(cfg.Servers))}, nil
 }
 
 // Poll asks every server once at the same time and combines the answers.
+// It skips servers that asked for fewer requests or for none.
 // It returns ErrNoAgreement when too few servers agree, and the context
 // error when ctx ends first.
 func (c *Client) Poll(ctx context.Context) (Round, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	roundCtx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 	results := make([]Result, len(c.cfg.Servers))
 	var queries sync.WaitGroup
 	for i, server := range c.cfg.Servers {
+		if err := c.paces[i].next(); err != nil {
+			results[i] = Result{Server: server, Err: err}
+			continue
+		}
 		queries.Add(1)
 		go func() {
 			defer queries.Done()
 			results[i] = c.query(roundCtx, server)
+			c.paces[i].note(results[i].Err)
 		}()
 	}
 	queries.Wait()
