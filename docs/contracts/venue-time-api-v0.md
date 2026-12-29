@@ -3,7 +3,8 @@
 Status: Approved v0 by the active human on 2026-12-29 with the
 resolved decisions below. No code implements it yet. Any change to the
 route, a field, a client rule, or an error code requires new approval
-(bootstrap section 5).
+(bootstrap section 5). Amendment A1, approved by the active human on
+2026-12-29, adds client rules 9 and 10.
 
 ## Purpose
 
@@ -106,9 +107,12 @@ answer, not an error.
   `unsynchronized`. A restarted daemon starts unsynchronized, so its
   first reference also starts a new epoch.
 
-A client treats any change of `epoch` as a new timeline. Instants from
+A client treats any change of `epoch` as a new timeline. An equal
+epoch alone does not prove one timeline (client rule 9). Instants from
 two timelines have no ordering guarantee. While `state` is
 `unsynchronized`, `epoch` names the latest timeline that existed.
+
+Venue time is not monotonic within an epoch (client rule 10).
 
 ### Epoch persistence
 
@@ -148,8 +152,28 @@ understate its uncertainty.
 8. **Fail closed.** A client that holds no acceptable answer reports
    venue time as unsynchronized. It never falls back to the system
    clock.
+9. **Check a repeated epoch (amendment A1).** After a new connection
+   or an `unsynchronized` answer, a client continues its timeline only
+   when the epoch matches and the new instant differs from its
+   carried-forward estimate by no more than the sum of both
+   uncertainties. For this check only, the client may carry its last
+   accepted answer forward beyond the maximum age, with its drift
+   bound added. A client that holds no earlier answer starts a new
+   timeline.
+10. **Limit jumps when mapping audio (amendment A1).** Within one
+    epoch, `utc` can jump forward or back between two answers by up to
+    the daemon's step threshold. Venue time is therefore not monotonic
+    within an epoch. A client that maps audio sets its own jump limit.
+    It compares each new answer with its carried-forward estimate and
+    treats a larger difference as a new timeline. The API does not
+    report the step threshold.
 
 The age of an answer runs from the midpoint of its round trip.
+
+Rule 9 exists because the epoch count starts again at 1 after a lost
+epoch file. Rule 10 exists because the daemon keeps the epoch for
+corrections up to its step threshold, 500 ms by default, while D-021
+counts timing as unreliable at 100 ms of uncertainty.
 
 ## Errors
 
@@ -202,6 +226,8 @@ Client:
 
 - Request interval of 1 second and maximum round trip of 100 ms.
 - Maximum age of 5 seconds and client drift bound of 100 ppm.
+- Jump limit of a client that maps audio: open. The gateway increment
+  sets the value. D-021 bounds it.
 
 ## Resolved decisions (2026-12-29)
 
@@ -221,6 +247,12 @@ The active human answered these questions on 2026-12-29.
 | Client authorization | Any certificate under the configured client certificate authority with the client authentication usage. No list of clients |
 | Timeline identity across restarts | The daemon persists the epoch on disk and continues the count after a restart |
 | Lost epoch file | The daemon creates a new file, starts again at 1, and logs a warning |
+
+## Amendments
+
+| Amendment | Approved | Change |
+| --- | --- | --- |
+| A1 | 2026-12-29 | Client rule 9: a client checks a repeated epoch number against its carried-forward estimate. Client rule 10: a client that maps audio limits jumps within one epoch. No route, field, or error code changes |
 
 ## Remaining open items
 
