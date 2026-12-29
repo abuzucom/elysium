@@ -142,8 +142,14 @@ experimental until a human approves them. Approved choices live in
 ## Venue time and sample mapping (experimental configuration)
 
 - Fresh limit, holdover limit, maximum oscillator drift, and step
-  threshold for the venue time service. The `venuetime` package takes
+  threshold for the venue time service. The estimator package takes
   them as caller configuration with no default values.
+- The estimator lives in `venuetimed/internal/venuetime`, in the venue
+  time daemon module (decision of 2026-12-29). The sample mapper stays
+  in `gateway/internal/venuetime`. No program runs the estimator yet.
+- Both packages keep their own copy of three small helpers for drift
+  scaling, UTC checks, and absolute durations. A shared home for them
+  remains open until the daemon client lands in `common/`.
 - Source priority: GPS above NTP. NTP may replace GPS only after GPS
   leaves the fresh window. A correction beyond the step threshold starts
   a new venue epoch instead of silently rewriting the timeline.
@@ -154,7 +160,9 @@ experimental until a human approves them. Approved choices live in
   configured source drift bound.
 - Anchor derivation from abs-capture-time and gateway receive time, and
   network delay estimation, remain open.
-- GPS and NTP adapters and RouterOS feasibility remain open.
+- The NTP client, the daemon program, and its client remain open
+  (`docs/contracts/venue-time-api-v0.md`). A GPS adapter and RouterOS
+  feasibility remain open.
 
 ## Native lag detection (experimental behavior)
 
@@ -385,10 +393,10 @@ These Gate 0 findings remain unverified.
   from the file named by `-livekit-secret-file`, which only its owner
   may read. `-max-clock-offset` defaults to 5 seconds. The staff API
   creates events. Events live in memory and end with the process.
-- Until the gateway venue time service has an adapter to `VenueClock`,
-  the process reports venue time as unsynchronized. Approval, token
-  issuance and the sweep then refuse, and each sweep pass logs that
-  venue time is not usable. `-dev-system-clock` treats the system clock
+- Until the event service has a client of the venue time daemon behind
+  `VenueClock`, the process reports venue time as unsynchronized.
+  Approval, token issuance and the sweep then refuse, and each sweep
+  pass logs that venue time is not usable. `-dev-system-clock` treats the system clock
   as synchronized venue UTC for local testing only and logs a warning.
   It refuses to start unless the LiveKit URL is on a loopback host, so a
   dev process can never reach a venue's LiveKit.
@@ -399,8 +407,8 @@ These Gate 0 findings remain unverified.
   runs on the controller's loopback interface. Removing an absent participant counts as success. Checked
   against LiveKit v1.13.11: an absent participant returns not found,
   and a wrong secret returns unauthenticated.
-- Token issuance accepts only a usable venue estimate. The gateway
-  `venuetime` service needs an adapter to the `VenueClock` interface.
+- Token issuance accepts only a usable venue estimate. The venue time
+  daemon needs a client behind the `VenueClock` interface.
 - Open in later increments: invitation enrollment with email codes,
   staff sign-in, persistent storage, and retention.
 
