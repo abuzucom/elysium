@@ -2,9 +2,9 @@
 
 Status: Draft for review, 2026-12-29. This draft carries no approval.
 No code implements it yet. The active human took seven design
-decisions on 2026-12-29. The resolved decisions table below records
-them. Three questions remain open. The contract as a whole still needs
-approval (bootstrap section 5).
+decisions and answered three contract questions on 2026-12-29. The
+resolved decisions table below records them. No question remains open.
+The contract as a whole still needs approval (bootstrap section 5).
 
 ## Purpose
 
@@ -112,7 +112,7 @@ offset within the window.
 | `no_source` | No source feeds the program |
 | `no_capture_time` | The source sends no capture time |
 | `no_venue_time` | Venue time is unsynchronized |
-| `unreliable` | The uncertainty reached the unreliable level of D-021 |
+| `unreliable` | The uncertainty is 100 ms or more, the unreliable level of D-021 |
 
 Durations stay below 2^53 nanoseconds. Receivers ignore unknown
 fields. An unknown state or reason counts as `unmapped`.
@@ -189,33 +189,9 @@ The active human answered these questions on 2026-12-29.
 | Limits | Flag defaults: jump 20 ms, delay bound 20 ms, window 10 s, holdover 60 s |
 | Channel | LiveKit data messages at each change and once per second |
 | Matching | By capture time range |
-
-## Open questions
-
-Each question needs an answer before approval.
-
-1. **Unreliable timing.** What happens at 100 ms of uncertainty?
-   - Proposal: the gateway leaves the offset out and reports
-     `unmapped` with the reason `unreliable`.
-   - Reason: a receiver that skips the messages then cannot use a bad
-     offset.
-   - Consequence: the draft counts exactly 100 ms as unreliable. D-021
-     leaves that equality open, so this answer covers the gateway only.
-   - Alternative: keep the offset and let the message mark it.
-2. **Epoch number.** Which number names the venue timeline for the
-   phone?
-   - Proposal: both, as drafted. `timeline` decides about breaks.
-     `venue_epoch` fills the field of the PCM provenance contract.
-   - Reason: the daemon repeats epoch numbers after a lost epoch file.
-     It also does not mark jumps above the limit of the gateway.
-   - Alternative: `timeline` alone, also in the provenance contract.
-3. **Message authentication.** Does a phone trust the sender identity
-   from the LiveKit server?
-   - Proposal: yes.
-   - Reason: the server also delivers the audio and its header
-     extensions without end-to-end protection.
-   - Alternative: the gateway signs each message. The phone then needs
-     the public key of the gateway.
+| Unreliable timing | At 100 ms of uncertainty or more, the gateway leaves the offset out and reports `unreliable`. D-021 leaves the equality open, so this covers the gateway only |
+| Epoch number | Both. `timeline` decides about breaks. `venue_epoch` fills the field of the PCM provenance contract |
+| Message authentication | The phone trusts the sender identity from the LiveKit server. The gateway signs nothing |
 
 ## Remaining open items
 
