@@ -43,6 +43,9 @@ type Source struct {
 	mu   sync.Mutex
 	srtp *srtp.Context
 
+	// done closes when the DTLS session ended.
+	done chan struct{}
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -60,6 +63,7 @@ func DialSource(ctx context.Context, addr *net.UDPAddr, cfg SourceConfig) (*Sour
 	source := &Source{
 		udp:  udp,
 		peer: newDatagramConn(udp.LocalAddr(), addr, udp.Write),
+		done: make(chan struct{}),
 	}
 	source.wg.Add(1)
 	go source.readLoop()
@@ -70,6 +74,9 @@ func DialSource(ctx context.Context, addr *net.UDPAddr, cfg SourceConfig) (*Sour
 	source.wg.Add(1)
 	go func() {
 		defer source.wg.Done()
+		// The drain ends when the gateway or the source closes the DTLS
+		// session.
+		defer close(source.done)
 		drainDTLS(source.dtls)
 	}()
 	return source, nil
@@ -122,6 +129,15 @@ func (s *Source) readLoop() {
 		}
 	}
 }
+
+// Done returns a channel that closes when the DTLS session ended: the
+// gateway closed it, for example after a newer source took over or the
+// idle timeout fired, or the source closed it. A source that keeps
+// sending after that reaches no session.
+//
+// A gateway process that stops without closing its sessions sends no
+// DTLS close. Done then stays open.
+func (s *Source) Done() <-chan struct{} { return s.done }
 
 // WriteRTP protects and sends one RTP packet. The payload passes through
 // unchanged.

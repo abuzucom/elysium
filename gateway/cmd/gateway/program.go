@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -145,7 +144,7 @@ func (p *program) handleAccept(ctx context.Context, result acceptResult) error {
 	go func() { started.done <- publish.Forward(forwardCtx, started.session, p.publisher) }()
 	p.current = started
 	p.logger.Info("source connected",
-		"source", fingerprintText(started.session.SourceFingerprint()),
+		"source", started.session.SourceFingerprint().Hex(),
 		"remote", started.session.RemoteAddr().String(),
 	)
 	return nil
@@ -196,12 +195,7 @@ func (p *program) stopCurrent(reason string) {
 func (p *program) logEnd(session *ingest.Session, reason string) {
 	p.logger.Info("source session ended",
 		"reason", reason,
-		"source", fingerprintText(session.SourceFingerprint()),
+		"source", session.SourceFingerprint().Hex(),
 		"dropped_packets", session.DroppedPackets(),
 	)
-}
-
-// fingerprintText returns a certificate fingerprint as lowercase hex.
-func fingerprintText(fingerprint ingest.Fingerprint) string {
-	return hex.EncodeToString(fingerprint[:])
 }
