@@ -168,9 +168,11 @@ experimental until a human approves them. Approved choices live in
 
 - `venuetimed/internal/ntp` asks every configured server once per round
   and returns one reference. No program runs it yet.
-- The round timeout and the uncertainty limit need values from the
-  daemon increment. The decision of 2026-12-29 names neither. The
-  uncertainty limit bounds each answer and the agreed result.
+- The uncertainty limit is 50 ms (decision of 2026-12-29), the caution
+  level of D-021. It bounds each answer and the agreed result. The
+  daemon increment sets it as an experimental flag default. A server
+  whose network delay alone reaches 100 ms never passes it.
+- The round timeout still needs a value from the daemon increment.
 - Servers agree when their uncertainty intervals share an instant. The
   largest agreeing group wins. When groups tie, the result spans all of
   them. A span beyond the uncertainty limit fails the round.
