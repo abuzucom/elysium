@@ -1,0 +1,270 @@
+# Venue time API contract, version 0
+
+Status: Draft for review, 2026-12-29. This draft carries no approval.
+No code implements it yet. The active human took eight design
+decisions on 2026-12-29. The resolved decisions table below records
+them. Three questions remain open. The contract as a whole still needs
+approval (bootstrap section 5).
+
+## Purpose
+
+The approved design names a venue time service as the authority for
+venue UTC (`docs/design/event-flow-v0.md`, D-010). The estimator in
+`gateway/internal/venuetime` exists, but no program runs it and no
+program can ask it.
+
+This contract defines the interface between the venue time daemon and
+its clients. The event service is the first client. The gateway follows
+for the mapping of capture time to venue UTC (D-010).
+
+The contract covers one route. It adds no behavior to the approved
+event flow. The time sources behind the daemon are not part of this
+interface. `docs/decisions.md` records the choices for them.
+
+## Design rules
+
+- JSON over HTTP. Response bodies use UTF-8 and
+  `Content-Type: application/json`.
+- Every path starts with `/v0`. An incompatible change needs a new
+  prefix and new approval.
+- The route takes no request body and no query string. The daemon
+  answers either one with `invalid_argument`.
+- Clients ignore unknown response fields. A new optional response field
+  counts as a compatible change.
+- Instants use RFC 3339 in UTC with the `Z` suffix and exactly nine
+  fractional digits.
+- Durations are whole nanoseconds in integer fields with an `_ns`
+  suffix. No floating point. Every duration in this contract stays
+  below 2^53 nanoseconds, so a JSON number holds it exactly.
+- Every response carries `Cache-Control: no-store`.
+- The daemon never reads the system clock for an answer. Venue UTC
+  comes from the estimator and a monotonic clock.
+- The daemon never sets the system clock. How the controller
+  disciplines its system clock stays a deployment matter.
+
+## Transport
+
+| Property | Rule |
+| --- | --- |
+| Network | The services network (VLAN 30) |
+| Protocol | HTTPS with TLS 1.3 only. The daemon refuses older versions |
+| Daemon certificate | Issued by the private venue certificate authority |
+| Client certificate | Required. The daemon verifies it against a configured client certificate authority and requires the client authentication key usage |
+| Client checks | A client verifies the daemon certificate against the venue certificate authority and the host name in its configured address |
+| Plain HTTP | None, not even on a loopback address |
+
+A flag names the certificate authority file for client certificates.
+A deployment may pass the venue certificate authority or a narrower
+one.
+
+The daemon reads its private key from a file that only its owner may
+read. Each client does the same for its own key.
+
+## Estimate
+
+### Read the estimate
+
+`GET /v0/time`
+
+Response 200:
+
+```json
+{
+  "state": "synchronized",
+  "utc": "2026-12-29T10:12:53.123456789Z",
+  "uncertainty_ns": 2500000,
+  "source": "ntp",
+  "epoch": 3,
+  "instance": "5f0c6f0d9a3e4b7c8d1e2f3a4b5c6d7e"
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `state` | string | `synchronized`, `holdover`, or `unsynchronized` |
+| `utc` | instant | The venue UTC estimate at the moment the daemon built the answer. Absent when `state` is `unsynchronized` |
+| `uncertainty_ns` | integer | Bound on the error of `utc`. Absent when `state` is `unsynchronized` |
+| `source` | string | `ntp`, `gps`, or `none`. The source of the latest reference. `none` before the first reference |
+| `epoch` | integer | Counter of continuous timelines within one daemon run. Zero before the first reference. Otherwise 1 or more |
+| `instance` | string | 32 lowercase hex characters, drawn from 16 random bytes at daemon start |
+
+The daemon answers 200 in every state. `unsynchronized` is a valid
+answer, not an error.
+
+### Meaning of the fields
+
+- **`synchronized`:** a reference younger than the fresh limit backs
+  the estimate.
+- **`holdover`:** the reference is older than the fresh limit and
+  younger than the holdover limit. The uncertainty grows with the
+  configured drift bound.
+- **`unsynchronized`:** no reference exists, or the reference is older
+  than the holdover limit. No venue UTC is usable.
+- **Uncertainty:** true venue UTC lies within `utc` plus or minus
+  `uncertainty_ns`. The bound holds when the agreeing time servers told
+  the truth and the oscillator stayed within the drift bound.
+- **Timeline:** `instance` and `epoch` together name one continuous
+  timeline. The epoch increments on a step beyond the step threshold
+  and on a new reference after `unsynchronized`. A daemon restart
+  draws a new instance and starts the epoch again.
+
+A client treats any change of `instance` or `epoch` as a new timeline.
+Instants from two timelines have no ordering guarantee.
+
+## Client rules
+
+These rules belong to the contract. A client that breaks them may
+understate its uncertainty.
+
+1. **Measure the round trip.** The client reads its monotonic clock
+   immediately before it writes the request and again after it holds
+   the complete response. The two readings are `t0` and `t1`.
+2. **Place the answer.** The client assigns `utc` to the midpoint of
+   `t0` and `t1`.
+3. **Add the round trip.** The client adds half of `t1 - t0` to
+   `uncertainty_ns`.
+4. **Reuse the connection.** A client keeps one connection open, so the
+   TLS handshake stays outside the measured round trip.
+5. **Discard slow answers.** A client discards an answer whose round
+   trip exceeds its configured maximum. It counts as a failed request.
+6. **Fail closed.** A client that holds no acceptable answer reports
+   venue time as unsynchronized. It never falls back to the system
+   clock.
+
+Open question 1 decides whether a client may carry an answer forward
+in time. The proposal: a client may extrapolate an answer with its own
+monotonic clock up to a maximum age. It adds its own drift bound times
+the age to the uncertainty. It keeps the reported state. Beyond the
+maximum age it reports unsynchronized.
+
+## Errors
+
+An error response holds one object, as in the event API.
+
+```json
+{"error": {"code": "not_found", "message": "No such route."}}
+```
+
+- `code` is stable and belongs to the contract.
+- `message` is fixed English text for operators. It never echoes
+  request data. Its wording may change.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `invalid_argument` | 400 | The request carries a body or a query string |
+| `not_found` | 404 | No such route |
+| `method_not_allowed` | 405 | The route does not accept the method |
+| `internal` | 500 | Unexpected failure. No detail |
+
+A client without an accepted certificate receives no HTTP response.
+The TLS handshake fails.
+
+## Logging
+
+- The daemon logs each change of state, source, and epoch, and each
+  step with its size.
+- The daemon writes no log line per request. Clients ask about once per
+  second.
+- A failed TLS handshake produces one fixed line without peer data.
+- Logs never record certificate subjects, key material, or source
+  addresses. Whether logs may record client identities needs a
+  retention decision. Version 0 records none.
+- Time server addresses come from flags and appear in the start line.
+
+## Experimental configuration
+
+These values carry no approval. `docs/backlog.md` gains each value
+when the implementation lands.
+
+Daemon:
+
+- Poll interval of 64 seconds, fresh limit of 200 seconds, holdover
+  limit of 1 hour, drift bound of 100 ppm, and step threshold of
+  500 ms (decision of 2026-12-29).
+- Header limit of 8192 bytes, header read timeout of 5 seconds, request
+  timeout of 5 seconds, and idle connection timeout of 90 seconds.
+
+Client:
+
+- Request interval of 1 second and maximum round trip of 100 ms.
+- Maximum age of 5 seconds and client drift bound of 100 ppm, when
+  open question 1 allows extrapolation.
+
+## Resolved decisions (2026-12-29)
+
+The active human answered these questions on 2026-12-29.
+
+| Topic | Decision |
+| --- | --- |
+| Location of the estimate | A separate venue time daemon holds the one estimate. Clients ask it over an API |
+| First time source | A built-in NTP client on the Go standard library. GPS follows later |
+| NTP trust | The daemon accepts a reference only when a minimum number of configured servers agree. A flag sets the minimum |
+| Limits | Flags with experimental defaults: poll 64 s, fresh 200 s, holdover 1 hour, drift 100 ppm, step 500 ms |
+| First client | The event service. The gateway mapping (D-010) follows as a separate increment |
+| Transport | TLS on the services network |
+| Module | A new Go module `venuetimed/`. The estimator moves there from `gateway/`. The sample mapper stays in the gateway |
+| Authentication | Mutual TLS with the private venue certificate authority |
+
+## Open questions
+
+Each question needs an answer before approval.
+
+1. **Extrapolation.** May a client carry an answer forward with its own
+   monotonic clock?
+   - Proposal: yes, up to a maximum age, with the client drift bound
+     added.
+   - Reason: the gateway maps capture time at packet rate. A request
+     per packet is not workable. The event service also survives a
+     short daemon restart.
+   - Alternative: one request per decision. Simpler to reason about.
+     Each token then costs a round trip.
+2. **Client authorization.** Which client certificates may read the
+   time?
+   - Proposal: any certificate under the configured client certificate
+     authority with the client authentication usage.
+   - Reason: the estimate is not secret. The certificate authority file
+     already lets a deployment narrow the set.
+   - Alternative: an additional list of pinned certificate
+     fingerprints, like `-allowed-source` on the gateway.
+3. **Timeline identity across restarts.** How does a client tell that
+   the daemon restarted?
+   - Proposal: the `instance` field above.
+   - Reason: the epoch counter restarts with the daemon. Epoch 1 after
+     a restart is not epoch 1 before it.
+   - Consequence: the approved PCM provenance contract carries one
+     `venue_epoch` number. The gateway must derive it from `instance`
+     and `epoch` in a later increment.
+   - Alternative: the daemon persists its epoch on disk.
+
+## Remaining open items
+
+None of these blocks the first implementation increments on a loopback
+test setup. Each needs an answer before a venue deployment.
+
+- Issue, delivery, and rotation of the daemon certificate and of each
+  client certificate. Certificate enrollment is open for every service.
+- The approved list of time servers for a venue. The bootstrap allows
+  only individually approved public Stratum-1 servers.
+- Network rules: the daemon needs NTP toward its servers, and clients
+  need the daemon port on the services network.
+- Operator alerts when venue time leaves `synchronized`. Version 0
+  only logs.
+- Log retention for client identities.
+- A GPS adapter and RouterOS feasibility (bootstrap).
+- Authenticated NTP (Network Time Security).
+
+## Dependencies
+
+The implementation needs no new third-party dependency. The Go
+standard library provides the HTTP server, TLS 1.3 with client
+certificates, JSON, and UDP for NTP.
+
+## Compatibility plan
+
+- Version 0 has no deployed client. No migration applies yet.
+- Any change to a route, a field, a client rule, or an error code needs
+  new approval (bootstrap section 5).
+- Additive response fields count as compatible. Everything else moves
+  to a new path prefix.
+- The move of the estimator out of `gateway/` changes no public
+  interface. No code imports the package today.
