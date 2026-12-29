@@ -1,10 +1,9 @@
 # Mapping quality contract, version 0
 
-Status: Draft for review, 2026-12-29. This draft carries no approval.
-No code implements it yet. The active human took seven design
-decisions and answered three contract questions on 2026-12-29. The
-resolved decisions table below records them. No question remains open.
-The contract as a whole still needs approval (bootstrap section 5).
+Status: Approved v0 by the active human on 2026-12-29 with the
+resolved decisions below. No code implements it yet. Any change to the
+offset rule, a field, a receiver rule, or a reason requires new
+approval (bootstrap section 5).
 
 ## Purpose
 
@@ -166,8 +165,7 @@ whose clock runs ahead.
 
 ## Experimental configuration
 
-These values carry no approval beyond the decision of 2026-12-29.
-`docs/backlog.md` gains each value when the implementation lands.
+These values are experimental. `docs/backlog.md` gains each value when the implementation lands.
 
 - Jump limit of 20 ms, delay bound of 20 ms, window of 10 seconds, and
   holdover of 60 seconds.
@@ -191,6 +189,7 @@ The active human answered these questions on 2026-12-29.
 | Matching | By capture time range |
 | Unreliable timing | At 100 ms of uncertainty or more, the gateway leaves the offset out and reports `unreliable`. D-021 leaves the equality open, so this covers the gateway only |
 | Epoch number | Both. `timeline` decides about breaks. `venue_epoch` fills the field of the PCM provenance contract |
+| Match limit | A message covers packets up to 5 seconds after `seen_capture` |
 | Message authentication | The phone trusts the sender identity from the LiveKit server. The gateway signs nothing |
 
 ## Remaining open items
