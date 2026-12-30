@@ -1,10 +1,12 @@
-// Package venuetime provides venue UTC estimates with bounded holdover and
-// maps source sample positions to venue UTC (D-010).
+// Package venuetime maps source sample positions to venue UTC (D-010).
 //
 // The package keeps venue UTC, monotonic elapsed time, and source sample
 // positions distinct. Callers inject the monotonic clock. Every tuning
 // value is caller configuration with no default, as docs/backlog.md
 // tracks.
+//
+// The venue UTC estimate itself comes from the venue time daemon in the
+// venuetimed module (docs/contracts/venue-time-api-v0.md).
 package venuetime
 
 import (
@@ -12,12 +14,9 @@ import (
 	"time"
 )
 
-// Errors reported by Service and Mapper.
+// Errors reported by Mapper.
 var (
 	ErrInvalidConfig       = errors.New("venuetime: invalid configuration")
-	ErrInvalidReference    = errors.New("venuetime: invalid time reference")
-	ErrStaleReference      = errors.New("venuetime: reference older than current reference")
-	ErrLowerPriority       = errors.New("venuetime: lower-priority source while higher-priority source is fresh")
 	ErrInvalidAnchor       = errors.New("venuetime: invalid sample anchor")
 	ErrNoAnchor            = errors.New("venuetime: no sample anchor")
 	ErrMappingExpired      = errors.New("venuetime: sample mapping beyond holdover limit")
