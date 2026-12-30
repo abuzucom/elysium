@@ -1,0 +1,91 @@
+---
+name: persona-review
+
+# foucault (security), euler (quality), and freeman (tests) from
+# abuzucom/agents-personas review every pull request after Immutable
+# Compliance passes. That workflow runs on every pull request. The build
+# workflows have path filters and may not run.
+#
+# A workflow_run job runs this file from the default branch, so a pull
+# request cannot edit it. The engine reads the pull request head as git
+# objects and never executes it. A fork pull request gets a skipped check
+# and no provider key.
+#
+# Upgrade: docs/pr-review.md lists the steps. Every uses: pin and every
+# personas_ref must name one commit.
+
+"on":
+  workflow_run:
+    workflows: [Immutable Compliance]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  foucault:
+    if: >-
+      github.event.workflow_run.event == 'pull_request_target' &&
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+    # The group sits on the job. A skipped job joins no group, so a
+    # cancelled compliance run cannot cancel a review.
+    concurrency:
+      group: foucault-review-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: true
+    # agents-personas 1.20.8.
+    uses: abuzucom/agents-personas/.github/workflows/foucault-security-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6
+    with:
+      personas_ref: "4b2624956d78c5bdbc9c3c9671e514bb90273bb6"
+    secrets:
+      MODEL_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+
+  euler:
+    if: >-
+      github.event.workflow_run.event == 'pull_request_target' &&
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+    # The group sits on the job. A skipped job joins no group, so a
+    # cancelled compliance run cannot cancel a review.
+    concurrency:
+      group: euler-review-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: true
+    # agents-personas 1.20.8.
+    uses: abuzucom/agents-personas/.github/workflows/euler-quality-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6
+    with:
+      personas_ref: "4b2624956d78c5bdbc9c3c9671e514bb90273bb6"
+      # Vendored third-party code stays out of the deterministic prescan.
+      exclude_paths: "native/third_party/**"
+    secrets:
+      MODEL_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+
+  freeman:
+    if: >-
+      github.event.workflow_run.event == 'pull_request_target' &&
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+    # The group sits on the job. A skipped job joins no group, so a
+    # cancelled compliance run cannot cancel a review.
+    concurrency:
+      group: freeman-review-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: true
+    # agents-personas 1.20.8.
+    uses: abuzucom/agents-personas/.github/workflows/freeman-tests-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6
+    with:
+      personas_ref: "4b2624956d78c5bdbc9c3c9671e514bb90273bb6"
+      # No path filter. A pull request without tests gets a review too.
+      # Undeclared critical flows count as inferred and end at NEEDS-HUMAN.
+      critical_flows: ""
+      test_layout: ""
+      include_advisory: false
+    secrets:
+      MODEL_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
