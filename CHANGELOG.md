@@ -7,9 +7,14 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.1.0] (2026-12-30)
+## [0.2.0] (2026-12-30)
 
 ### Added
 
+- Add the label reviewers adorno, generay, and havel and the stop notice.
 - Adopt the `abuzucom/agents` template 2.96.1 with its policy, checkers,
   hooks, skills, tests, and policy workflows.
+
+### Changed
+
+- Refuse model reviews of fork pull requests in the callers.

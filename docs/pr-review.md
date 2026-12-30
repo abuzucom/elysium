@@ -18,10 +18,10 @@ Pin:
 
 Every `uses:` line and its `personas_ref` input name the same commit.
 
-The personas adorno (UI), generay (time), and havel (privacy) follow in a
-later change. A maintainer will request each one with a label. Their
-workflow needs the `pull_request_target` trigger, and the current
-compliance gate refuses new workflows with it.
+adorno (UI), generay (time), and havel (privacy) run from
+`persona-review-labels.yml` when a maintainer adds a
+`<persona>-scan-requested` label. The `stop-requested` label pauses them,
+and `stop-requested-notice.yml` explains that in a comment.
 
 The reviewers replace the callers of `abuzucom/foucault` and
 `abuzucom/euler`. Anonymous reads of both repositories fail since they
@@ -59,6 +59,11 @@ them.
 
 The active human configures these items in GitHub settings:
 
+- Labels `adorno-scan-requested`, `generay-scan-requested`,
+  `havel-scan-requested`, and `stop-requested`.
+- An Actions policy that allows `pull_request_target` for
+  `persona-review-labels.yml` and `stop-requested-notice.yml`, when GitHub
+  blocks that event for the repository.
 - Repository secret `OLLAMA_API_KEY`. The reviews map it to
   `MODEL_API_KEY`.
 - Branch protection on `main`. Require Immutable Compliance and the build
@@ -71,8 +76,8 @@ The active human configures these items in GitHub settings:
 - A review starts when Immutable Compliance passes. It starts again when
   that workflow runs again, for example after an edit of the title.
 - A `BLOCK` verdict fails the check. `NEEDS-HUMAN` warns and ends neutral.
-- A fork pull request gets a skipped check. No review runs for it, and no
-  key leaves the repository.
+- A review of a fork pull request fails before any job receives the key.
+  The guard sits in the callers of this repository.
 - `workflow_run` workflows run from the default branch. A change to the
   reviews takes effect after it reaches `main`.
 - The euler prescan skips `native/third_party/**`.
@@ -80,6 +85,8 @@ The active human configures these items in GitHub settings:
 ## Upgrade
 
 1. Pick a new agents-personas commit.
-2. Replace every pinned SHA in `persona-review.yml`.
+2. Replace every pinned SHA in both review workflows. The gate reads the
+   digest of the label workflow from `main`. Update
+   `.compliance-tree-exemptions.json` in an earlier pull request.
 3. Add a job for every persona that the new commit adds.
 4. Record the new pin in `docs/decisions.md`.
