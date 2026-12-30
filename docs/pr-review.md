@@ -1,22 +1,29 @@
 # Pull request review checks
 
-Status: Approved by the active human on 2026-11-16.
+Status: Approved by the active human on 2026-11-16. The active human
+replaced the reviewers on 2026-12-30.
 
 ## Components
 
 | Workflow | Source | Trigger | Role |
 | --- | --- | --- | --- |
 | `immutable-conflict-check.yml` (Immutable Compliance) | abuzucom/foucault 3.8.8 | `pull_request_target` on `main` | Deterministic policy gate |
-| `security-review-pr.yml` | abuzucom/foucault 3.8.8 reusable `security-review.yml` | Immutable Compliance completes | Model security review against `AUDIT.md` |
-| `quality-review-pr.yml` | abuzucom/euler 0.9.1 reusable `quality-review.yml` | Immutable Compliance completes | Model quality review against `QUALITY.md` |
+| `persona-review.yml` | abuzucom/agents-personas 1.20.8 | Immutable Compliance passes | Model reviews by foucault (security), euler (quality), and freeman (tests) |
 
-Pins:
+Pin:
 
-- foucault `d50c22c6589fa6843e1bf50d3da8b29b637a1395`
-- euler `9488a8c5edc2045f2ab44f47bf12fac10f2994a8`
+- agents-personas `4b2624956d78c5bdbc9c3c9671e514bb90273bb6`
 
-Each `uses:` line and its `audit_ref` or `quality_ref` input name the
-same commit.
+Every `uses:` line and its `personas_ref` input name the same commit.
+
+The personas adorno (UI), generay (time), and havel (privacy) follow in a
+later change. A maintainer will request each one with a label. Their
+workflow needs the `pull_request_target` trigger, and the current
+compliance gate refuses new workflows with it.
+
+The reviewers replace the callers of `abuzucom/foucault` and
+`abuzucom/euler`. Anonymous reads of both repositories fail since they
+moved into agents-personas, and every review run failed at startup.
 
 ## Immutable Compliance
 
@@ -50,38 +57,35 @@ These files match foucault `d50c22c` byte for byte:
   `ci/run_model_command.py`, `ci/call_model.py`, and
   `ci/model_providers.json`
 
-The foucault security review runs the `ci/` and
-`scripts/check_pr_review_response.py` files from the elysium checkout at
-the pull request base. The euler quality review runs its scripts from its
-own pinned checkout.
+The reviewers do not use the files under `ci/` and
+`scripts/check_pr_review_response.py` any more. A later change removes
+them.
 
 ## Required repository settings
 
 The active human configures these items in GitHub settings:
 
-- Repository secret `OLLAMA_API_KEY`. Both reviews map it to
-  `MODEL_API_KEY` for same-repository pull requests.
-- Environment `fork-review` with required reviewers and an environment
-  secret `MODEL_API_KEY`. Fork reviews run there after manual approval.
-- Label `safe-to-review`. A maintainer applies it to a fork pull request
-  after reading the diff.
+- Repository secret `OLLAMA_API_KEY`. The reviews map it to
+  `MODEL_API_KEY`.
 - Branch protection on `main`. Require Immutable Compliance and the build
-  checks. Never configure `security-review` or `quality-review` as the
-  only required status. Model verdicts stay advisory.
+  checks. The reviews publish `foucault / security`, `euler / quality`,
+  and `freeman / tests`. Never configure one of them as the only required
+  status. Model verdicts stay advisory.
 
 ## Behavior
 
-- Each review runs once per head commit. A newer head cancels an
-  obsolete run.
-- `BLOCK` and `NEEDS-HUMAN` verdicts fail the review check.
-- Fork pull requests without approval receive an explicit skip.
-- `workflow_run` workflows run from the default branch. The reviews start
-  after this wiring reaches `main`.
+- A review starts when Immutable Compliance passes. It starts again when
+  that workflow runs again, for example after an edit of the title.
+- A `BLOCK` verdict fails the check. `NEEDS-HUMAN` warns and ends neutral.
+- A fork pull request gets a skipped check. No review runs for it, and no
+  key leaves the repository.
+- `workflow_run` workflows run from the default branch. A change to the
+  reviews takes effect after it reaches `main`.
 - The euler prescan skips `native/third_party/**`.
 
 ## Upgrade
 
-1. Pick a new foucault or euler commit.
-2. Replace every pinned SHA for that source in the caller workflow.
-3. For foucault, copy the listed files again from the same commit.
+1. Pick a new agents-personas commit.
+2. Replace every pinned SHA in `persona-review.yml`.
+3. Add a job for every persona that the new commit adds.
 4. Record the new pin in `docs/decisions.md`.
