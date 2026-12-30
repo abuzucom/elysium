@@ -1,3 +1,7 @@
+# Hash-pinned checker dependencies. pip checks every download against
+# these sha256 digests. They cover every PyYAML 6.0.3 file on PyPI.
+# Regenerate them from https://pypi.org/pypi/PyYAML/<version>/json when
+# the version changes.
 PyYAML==6.0.3 \
     --hash=sha256:00c4bdeba853cc34e7dd471f16b4114f4162dc03e6b7afcc2128711f0eca823c \
     --hash=sha256:0150219816b6a1fa26fb4699fb7daa9caf09eb1999f3b70fb6e786805e80375a \

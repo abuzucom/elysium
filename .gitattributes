@@ -1,0 +1,50 @@
+# Normalize line endings: LF in repo, platform-native in working tree.
+* text=auto
+
+# Keep policy inputs within the byte limit on every platform.
+AGENTS.md text eol=lf
+CLAUDE.md text eol=lf
+GEMINI.md text eol=lf
+CONVENTIONS.md text eol=lf
+.cursorrules text eol=lf
+.clinerules text eol=lf
+.windsurfrules text eol=lf
+.copilot-instructions text eol=lf
+.github/copilot-instructions.md text eol=lf
+docs/agent-policy/*.md text eol=lf
+docs/project-orientation.md text eol=lf
+
+# The pinned pi extension copy and its settings keep LF on every platform.
+# scripts/check_pi_extension_pin.py hashes the checked-out bytes.
+integrations/pi/** text eol=lf
+.pi/** text eol=lf
+
+# Protected gate files never receive conflict markers. A marker makes a hook
+# fail to parse. The client then locks every tool or runs without the gate.
+# The built-in binary merge driver keeps the current version in the working
+# tree and records the path as unmerged. A human resolves each such conflict.
+# The driver needs no merge configuration.
+# The list mirrors the protected inventory in docs/agent-policy/enforcement.md.
+hooks/** merge=binary
+.claude/settings.json merge=binary
+.agents/** merge=binary
+.codex/hooks.json merge=binary
+.gemini/settings.json merge=binary
+scripts/banned_models.txt merge=binary
+integrations/pi/** merge=binary
+integrations/broker/** merge=binary
+broker/** merge=binary
+.pi/** merge=binary
+.gitattributes merge=binary
+scripts/complete_gate_adoption.py merge=binary
+scripts/verify_gate_modules.py merge=binary
+# The gate-adoption check parses this manifest on every tool call. A marker
+# there denies every tool except fixed recovery commands.
+shared-files.json merge=binary
+# scripts/sync.py reads this index on every sync. A marker there stops
+# every policy copy check. Regenerate it with scripts/sync.py after a merge.
+policy-digests.json merge=binary
+# The gate-adoption hook runs this checker on every tool call. The checker
+# loads the conflict scanner. A marker in either breaks the gate path.
+scripts/check_gate_adoption.py merge=binary
+scripts/check_conflict_markers.py merge=binary
