@@ -1,0 +1,11 @@
+{
+  "source": {
+    "repository": "abuzucom/pi-neapple-pizza",
+    "commit": "65f441a5f3f872fddaee7dd72d06fe15bdcfc17b"
+  },
+  "files": {
+    "README.md": "d308ad635c6f97998f04c2775dbaf3272417134f3970dd30c25123f5e49cf42b",
+    "agents-gate.test.ts": "273e17543161d21dffd213ff20e77b362afff03cb27efa0354041631b28a1f8e",
+    "agents-gate.ts": "5a3aecc0c21f2b86e75e4b3a18a3b6e7c87008854be4e5b7fe8366ebbb418dc0"
+  }
+}

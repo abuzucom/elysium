@@ -7,7 +7,9 @@ replaced the reviewers on 2026-12-30.
 
 | Workflow | Source | Trigger | Role |
 | --- | --- | --- | --- |
-| `immutable-conflict-check.yml` (Immutable Compliance) | abuzucom/foucault 3.8.8 | `pull_request_target` on `main` | Deterministic policy gate |
+| `immutable-conflict-check.yml` (Immutable Compliance) | abuzucom/agents 2.96.1 | `pull_request_target` | Deterministic policy gate |
+| `gate-integrity.yml` | abuzucom/agents 2.96.1 | `pull_request_target` | Guards changes to the gates themselves |
+| `sync-check.yml`, `agents-md-compliance.yml` | abuzucom/agents 2.96.1 | `pull_request` | Policy copies, checkers, and gate tests |
 | `persona-review.yml` | abuzucom/agents-personas 1.20.8 | Immutable Compliance passes | Model reviews by foucault (security), euler (quality), and freeman (tests) |
 
 Pin:
@@ -39,23 +41,15 @@ cannot weaken the checker it runs under. The gate enforces these rules:
 - A branch name must not end with an opaque mixed letter and digit token.
 - Commit authors resolve to GitHub accounts.
 - A co-author trailer with an email address fails the gate. An agent
-  label uses a name only, for example `Co-Authored-By: Claude Opus 5.5`.
+  commit names its model in `Assisted-by:` and its tool in
+  `Co-authored-by:`.
 - Commit subject length and prose style produce warnings only.
 
-## Copied files
+## Gate files
 
-These files match foucault `d50c22c` byte for byte:
-
-- `requirements-checkers.txt`
-- `.github/workflows/immutable-conflict-check.yml`
-- `scripts/check_compliance_tree.py` and the ten checkers it loads
-- `scripts/trusted_git.py`, `scripts/trusted_gh.py`,
-  `scripts/prose_policy.py`, `scripts/handoff_policy.py`,
-  `scripts/branch_name_bans.txt`, and `scripts/prose_bans.txt`
-- `scripts/check_pr_review_response.py`
-- `ci/build_pr_case.py`, `ci/build_retry_case.py`,
-  `ci/run_model_command.py`, `ci/call_model.py`, and
-  `ci/model_providers.json`
+The gate, its checkers, and the hooks come from the `abuzucom/agents`
+template. `docs/template-drift.md` names the revision and every local
+difference. `shared-files.json` pins the shared files by digest.
 
 The reviewers do not use the files under `ci/` and
 `scripts/check_pr_review_response.py` any more. A later change removes

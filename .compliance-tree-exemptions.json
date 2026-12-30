@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "pull_request_target": {
+    ".github/workflows/persona-review-labels.yml": {
+      "secrets": [
+        "OLLAMA_API_KEY"
+      ],
+      "sha256": "5d9f010ca323a054b9edd642bd6c78c4c262f728d7de90718a0cc27ab5decac9",
+      "reusable_workflows": {
+        "abuzucom/agents-personas/.github/workflows/adorno-ui-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6": null,
+        "abuzucom/agents-personas/.github/workflows/generay-time-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6": null,
+        "abuzucom/agents-personas/.github/workflows/havel-privacy-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6": null
+      },
+      "permissions": {
+        "checks": "write",
+        "pull-requests": "write"
+      }
+    },
+    ".github/workflows/stop-requested-notice.yml": {
+      "secrets": [],
+      "sha256": "43fe69831ac0bf2f679e2629aaa853fe0198d6f896566221763ebe1874def6e7",
+      "permissions": {
+        "pull-requests": "write"
+      }
+    }
+  },
+  "trusted_workflows": {
+    ".github/workflows/gate-integrity.yml": {
+      "sha256": [
+        "f26bc716a47c7feafa0cb83e85b33002043f5efe95fb629b49dfa0bc0531ea89"
+      ],
+      "jobs": [
+        "protected-gate-changes"
+      ]
+    },
+    ".github/workflows/immutable-conflict-check.yml": {
+      "sha256": [
+        "1ae5940f40ed3ba06837956e22e7954d07157fa41edd24b4c0a4f7d6d018c8aa"
+      ],
+      "jobs": [
+        "immutable-compliance"
+      ]
+    }
+  }
+}

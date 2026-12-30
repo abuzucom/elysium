@@ -1,0 +1,21 @@
+name: AGENTS.md Compliance
+
+on:
+  pull_request:
+    # No branch filter. A filter cannot read hooks/primary-branch.txt. Gate
+    # integrity rejects a base outside the stable set.
+    # The reusable pr-checks job runs on drafts. ready_for_review reruns it
+    # when a draft pull request becomes ready. A base change or a body edit
+    # fires edited.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compliance:
+    uses: ./.github/workflows/agents-compliance.yml
