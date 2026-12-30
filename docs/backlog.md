@@ -115,8 +115,8 @@ experimental until a human approves them. Approved choices live in
 - A source finishes its handshake a moment before the gateway
   registers the session. The gateway drops RTP that arrives in
   between. A source that sends at once can lose its first packets.
-- The gateway forwards abs-capture-time from the source unchanged. It
-  maps nothing to venue time yet, so D-010 stays open.
+- Without a venue time daemon, the gateway forwards abs-capture-time
+  from the source unchanged.
 - `gateway/cmd/testsource` is a test-only source. It sends one numbered
   filler packet per 10 ms over DTLS-SRTP, with abs-capture-time from
   the system clock on request. The payloads are not encoded Opus. A
@@ -143,7 +143,19 @@ experimental until a human approves them. Approved choices live in
 
 - `gateway/internal/capturemap` implements the offset rule and the
   states of `docs/contracts/mapping-quality-v0.md`. The gateway process
-  does not use it yet.
+  uses it with `-venue-time-addr`. Without that flag, capture time
+  passes through unchanged and no message goes out.
+- Flag defaults: jump limit 20 ms, delay bound 20 ms, window 10
+  seconds, and holdover 60 seconds. Constants: warm-up 1 second, RTP
+  reorder window 100 ms, forward jump 1 second, source drift 100 ppm,
+  and uncertainty limit 100 ms.
+- The gateway uses the raw clock for arrivals and venue time. It then
+  needs Linux.
+- Quality messages wait in a queue of 32 and never delay audio. A full
+  queue drops a message. The next repetition covers it.
+- A takeover sends a short `no_source` message between both sources.
+- The gateway sends no last message when it stops. A phone learns it
+  from the end of the participant.
 - Ingest stamps the arrival when it takes a packet from the socket.
   Time in the socket buffer counts as network delay.
 - Each stream epoch stays unmapped for a warm-up of 1 second. When no
@@ -160,8 +172,6 @@ experimental until a human approves them. Approved choices live in
   uncertainty limit apply.
 - A packet without capture time carries no offset. It does not change
   the state while other packets of the source carry capture time.
-- The RTP reorder window and the forward jump limit still need values
-  from the wiring increment.
 - `gateway/internal/venuetime`, the earlier sample mapper, has no user.
   The contract maps capture time directly. Removal needs a decision.
 

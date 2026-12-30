@@ -124,8 +124,9 @@ type Status struct {
 	SeenCapture uint64
 }
 
-// sameRun reports whether both statuses belong to one capture range.
-func (s Status) sameRun(other Status) bool {
+// SameRun reports whether both statuses belong to one capture range. A
+// quality message announces every status that does not continue the run.
+func (s Status) SameRun(other Status) bool {
 	return s.State == other.State && s.Reason == other.Reason &&
 		s.StreamEpoch == other.StreamEpoch && s.Timeline == other.Timeline
 }
@@ -324,7 +325,7 @@ func (m *Mapper) statusLocked(at time.Duration, venue Venue, capture *uint64) St
 	if m.hasCapture {
 		status.SeenCapture = m.newest
 		switch {
-		case status.sameRun(m.last) && m.last.HasCapture:
+		case status.SameRun(m.last) && m.last.HasCapture:
 			status.FromCapture = m.last.FromCapture
 		case capture != nil:
 			status.FromCapture = *capture
