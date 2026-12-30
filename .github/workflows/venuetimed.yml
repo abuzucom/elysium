@@ -6,12 +6,14 @@ on:
   pull_request:
     paths:
       - "venuetimed/**"
+      - "common/**"
       - ".github/workflows/venuetimed.yml"
   push:
     branches:
       - main
     paths:
       - "venuetimed/**"
+      - "common/**"
       - ".github/workflows/venuetimed.yml"
 
 permissions:
@@ -30,8 +32,8 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
         with:
           go-version-file: venuetimed/go.mod
-          # The module has no dependencies, so no go.sum exists to key a
-          # cache on.
+          # The module has no third-party dependencies, so no go.sum
+          # exists to key a cache on.
           cache: false
       - name: Check formatting
         run: |

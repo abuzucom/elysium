@@ -146,7 +146,7 @@ experimental until a human approves them. Approved choices live in
   them as caller configuration with no default values.
 - The estimator lives in `venuetimed/internal/venuetime`, in the venue
   time daemon module (decision of 2026-12-29). The sample mapper stays
-  in `gateway/internal/venuetime`. No program runs the estimator yet.
+  in `gateway/internal/venuetime`. The daemon runs the estimator.
 - Both packages keep their own copy of three small helpers for drift
   scaling, UTC checks, and absolute durations. A shared home for them
   remains open until the daemon client lands in `common/`.
@@ -160,19 +160,17 @@ experimental until a human approves them. Approved choices live in
   configured source drift bound.
 - Anchor derivation from abs-capture-time and gateway receive time, and
   network delay estimation, remain open.
-- The daemon program and its client remain open
+- The client of the daemon remains open
   (`docs/contracts/venue-time-api-v0.md`). A GPS adapter and RouterOS
   feasibility remain open.
 
 ## NTP client (experimental configuration and findings)
 
 - `venuetimed/internal/ntp` asks every configured server once per round
-  and returns one reference. No program runs it yet.
+  and returns one reference.
 - The uncertainty limit is 50 ms (decision of 2026-12-29), the caution
-  level of D-021. It bounds each answer and the agreed result. The
-  daemon increment sets it as an experimental flag default. A server
-  whose network delay alone reaches 100 ms never passes it.
-- The round timeout still needs a value from the daemon increment.
+  level of D-021. It bounds each answer and the agreed result. A
+  server whose network delay alone reaches 100 ms never passes it.
 - Servers agree when their uncertainty intervals share an instant. The
   largest agreeing group wins. When groups tie, the result spans all of
   them. A span beyond the uncertainty limit fails the round.
@@ -184,11 +182,42 @@ experimental until a human approves them. Approved choices live in
 - Plain NTP carries no authentication. A random cookie rejects forgers
   that do not see the request. An attacker on the path to enough
   servers can still shift venue time.
-- A kiss-o'-death answer fails that server for the round and reports
-  its code. The daemon loop must slow down on RATE and stop asking on
-  DENY and RSTR.
+- After DENY or RSTR, the client never asks that server again. A
+  daemon restart clears this. After RATE, the client skips rounds. The
+  gap grows with each RATE answer up to 15 rounds and never shrinks.
 - Behavior around a leap second remains open. Servers that smear the
   leap can disagree with servers that step.
+
+## Venue time daemon (experimental configuration and findings)
+
+- `venuetimed/cmd/venuetimed` serves `GET /v0/time` over mutual TLS.
+  `-min-agreeing` has no default, because the decision of 2026-12-29
+  names none.
+- Flag defaults: poll 64 seconds, fresh 200 seconds, holdover 1 hour,
+  drift bound 100 ppm, step threshold 500 ms, NTP uncertainty limit
+  50 ms, and NTP round timeout 5 seconds.
+- Server limits: 8192 header bytes, 5 seconds for a header and for a
+  request, and 90 seconds for an idle connection.
+- A failed round waits for the next poll. A daemon that starts before
+  the network is up stays unsynchronized for up to 64 seconds more.
+- The daemon measures elapsed time with the raw monotonic clock of
+  Linux (decision of 2026-12-29). A time daemon that slews the system
+  clock does not change its rate. The daemon does not start on another
+  operating system.
+- The raw clock stops while the host sleeps, and the uncertainty does
+  not cover that. The controller must not sleep.
+- The Go runtime clock still drives timers and timeouts.
+- A client of the daemon that uses the Go runtime clock has the same
+  slew problem when it carries an answer forward. The client increment
+  must choose its clock.
+- The daemon refuses to start when others can write the epoch file. It
+  keeps the count in that case. It also refuses to start when it cannot
+  create a missing epoch file.
+- Two daemons must not share one epoch file. Nothing prevents it yet.
+- The certificate validity check reads the system clock. A controller
+  with a wrong system clock can refuse valid client certificates.
+- A certificate that names no usage at all passes the standard Go
+  check. The daemon refuses it, as the contract requires.
 
 ## Native lag detection (experimental behavior)
 
