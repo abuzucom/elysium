@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/abuzucom/elysium/common/startupfile"
+	"github.com/abuzucom/elysium/common/venueclient"
 	"github.com/abuzucom/elysium/eventsvc/internal/admission"
 )
 
@@ -52,6 +53,10 @@ type config struct {
 	// staffAddr is the staff API address. Empty runs no staff API. The
 	// address must be loopback until staff sign-in lands.
 	staffAddr string
+	// venueTimeAddr is the venue time daemon. Empty leaves venue time
+	// unsynchronized unless devSystemClock is set.
+	venueTimeAddr  string
+	venueTimeFiles venueclient.Files
 }
 
 // parseConfig reads the flags. The LiveKit API secret is never a flag; it
@@ -71,6 +76,10 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.StringVar(&cfg.listenerTLSKeyFile, "listener-tls-key-file", "", "PEM private key of the listener API, readable by its owner only")
 	flags.StringVar(&cfg.liveKitPublicURL, "livekit-public-url", "", "LiveKit URL the listener API returns to phones: wss, or ws on a loopback host (required with -listener-addr)")
 	flags.StringVar(&cfg.staffAddr, "staff-addr", "", "host:port of the staff API on a loopback address; empty runs no staff API")
+	flags.StringVar(&cfg.venueTimeAddr, "venue-time-addr", "", "host:port of the venue time daemon; empty leaves venue time unsynchronized")
+	flags.StringVar(&cfg.venueTimeFiles.Cert, "venue-time-cert-file", "", "PEM client certificate for the venue time daemon (required with -venue-time-addr)")
+	flags.StringVar(&cfg.venueTimeFiles.Key, "venue-time-key-file", "", "PEM private key of that certificate, readable by its owner only (required with -venue-time-addr)")
+	flags.StringVar(&cfg.venueTimeFiles.CA, "venue-time-ca-file", "", "PEM certificate authority of the venue time daemon (required with -venue-time-addr)")
 	if err := flags.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -95,6 +104,9 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	// that sets it by mistake refuses to start.
 	if cfg.devSystemClock && !isLoopbackURL(cfg.liveKitURL) {
 		return config{}, errors.New("-dev-system-clock requires a LiveKit URL on a loopback host")
+	}
+	if err := validateVenueTimeFlags(cfg); err != nil {
+		return config{}, err
 	}
 	if err := validateListenerFlags(cfg); err != nil {
 		return config{}, err
@@ -161,13 +173,24 @@ func (systemVenueClock) Now() admission.VenueTime {
 	return admission.VenueTime{UTC: time.Now().UTC(), Uncertainty: devClockUncertainty, State: admission.SyncStateSynchronized}
 }
 
-// newService builds the admission service from the configuration.
+// newService builds the admission service for a configuration without a
+// venue time daemon.
 func newService(cfg config, secret string, logger *slog.Logger) (*admission.Service, error) {
-	var clock admission.VenueClock = unsyncedClock{}
+	return newServiceWithClock(cfg, secret, localClock(cfg, logger))
+}
+
+// localClock returns the clock of a process without a venue time daemon.
+func localClock(cfg config, logger *slog.Logger) admission.VenueClock {
 	if cfg.devSystemClock {
 		logger.Warn("dev system clock is on: the system clock stands in for venue UTC; use for local testing only")
-		clock = systemVenueClock{}
+		return systemVenueClock{}
 	}
+	return unsyncedClock{}
+}
+
+// newServiceWithClock builds the admission service from the
+// configuration.
+func newServiceWithClock(cfg config, secret string, clock admission.VenueClock) (*admission.Service, error) {
 	rooms, err := admission.NewLiveKitRooms(cfg.liveKitURL, cfg.liveKitAPIKey, secret, &http.Client{})
 	if err != nil {
 		return nil, err
@@ -198,7 +221,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	service, err := newService(cfg, secret, logger)
+	venueTime, err := newVenueTime(cfg, logger)
+	if err != nil {
+		return err
+	}
+	service, err := newServiceWithClock(cfg, secret, venueTime.clock)
 	if err != nil {
 		return err
 	}
@@ -216,6 +243,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	stopVenueTime := venueTime.start(ctx)
+	defer stopVenueTime()
 	logger.Info("event service started", "sweep_interval", admission.ExpirySweepInterval)
 	if err := runUntilDone(ctx, sweeper, servers); err != nil {
 		return err
