@@ -1,7 +1,7 @@
-// Command eventsvc runs the event service on the venue controller. This
-// increment builds the admission service and runs the expiry sweeper. The
-// HTTP API arrives in a later increment, so the process holds no events
-// yet.
+// Command eventsvc runs the event service on the venue controller. It
+// builds the admission service and runs the expiry sweeper. It serves
+// the listener API when -listener-addr is set and the staff API when
+// -staff-addr is set. Events live in memory and end with the process.
 package main
 
 import (
@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/abuzucom/elysium/common/startupfile"
 	"github.com/abuzucom/elysium/eventsvc/internal/admission"
 )
 
@@ -28,10 +29,6 @@ import (
 // controller system clock and venue UTC. It must stay below the minimum
 // token lifetime. The value is experimental (docs/backlog.md).
 const defaultMaxClockOffset = 5 * time.Second
-
-// secretFileModeMask holds the permission bits a secret file must not
-// carry: any access for group or others.
-const secretFileModeMask os.FileMode = 0o077
 
 // maxSecretFileBytes bounds the secret file read. LiveKit secrets are
 // short; a larger file is a misconfiguration.
@@ -44,6 +41,17 @@ type config struct {
 	secretFile     string
 	maxClockOffset time.Duration
 	devSystemClock bool
+	// listenerAddr is the listener API address. Empty runs no listener
+	// API.
+	listenerAddr        string
+	listenerTLSCertFile string
+	listenerTLSKeyFile  string
+	// liveKitPublicURL is the LiveKit URL the listener API hands to
+	// phones. liveKitURL names the room service and may be loopback.
+	liveKitPublicURL string
+	// staffAddr is the staff API address. Empty runs no staff API. The
+	// address must be loopback until staff sign-in lands.
+	staffAddr string
 }
 
 // parseConfig reads the flags. The LiveKit API secret is never a flag; it
@@ -58,6 +66,11 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.StringVar(&cfg.secretFile, "livekit-secret-file", "", "file holding the LiveKit API secret, readable by its owner only (required)")
 	flags.DurationVar(&cfg.maxClockOffset, "max-clock-offset", defaultMaxClockOffset, "largest tolerated gap between the system clock and venue UTC")
 	flags.BoolVar(&cfg.devSystemClock, "dev-system-clock", false, "treat the system clock as synchronized venue UTC; local testing only, requires a loopback LiveKit URL")
+	flags.StringVar(&cfg.listenerAddr, "listener-addr", "", "host:port of the listener API; empty runs no listener API")
+	flags.StringVar(&cfg.listenerTLSCertFile, "listener-tls-cert-file", "", "PEM certificate chain of the listener API; required unless -listener-addr is a loopback address")
+	flags.StringVar(&cfg.listenerTLSKeyFile, "listener-tls-key-file", "", "PEM private key of the listener API, readable by its owner only")
+	flags.StringVar(&cfg.liveKitPublicURL, "livekit-public-url", "", "LiveKit URL the listener API returns to phones: wss, or ws on a loopback host (required with -listener-addr)")
+	flags.StringVar(&cfg.staffAddr, "staff-addr", "", "host:port of the staff API on a loopback address; empty runs no staff API")
 	if err := flags.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -83,6 +96,12 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	if cfg.devSystemClock && !isLoopbackURL(cfg.liveKitURL) {
 		return config{}, errors.New("-dev-system-clock requires a LiveKit URL on a loopback host")
 	}
+	if err := validateListenerFlags(cfg); err != nil {
+		return config{}, err
+	}
+	if err := validateStaffFlag(cfg); err != nil {
+		return config{}, err
+	}
 	return cfg, nil
 }
 
@@ -92,7 +111,11 @@ func isLoopbackURL(rawURL string) bool {
 	if err != nil {
 		return false
 	}
-	host := parsed.Hostname()
+	return isLoopbackHost(parsed.Hostname())
+}
+
+// isLoopbackHost reports whether host names this machine.
+func isLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true
 	}
@@ -110,52 +133,13 @@ func isLoopbackURL(rawURL string) bool {
 // the same file the path named, and the secret is read from that file.
 // A file swapped in after the first check is refused rather than read.
 func readSecret(path string) (string, error) {
-	named, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("stat LiveKit secret file: %w", err)
-	}
-	if err := checkSecretFile(path, named); err != nil {
-		return "", err
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", fmt.Errorf("open LiveKit secret file: %w", err)
-	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil {
-		return "", fmt.Errorf("stat opened LiveKit secret file: %w", err)
-	}
-	if !os.SameFile(named, opened) {
-		return "", fmt.Errorf("LiveKit secret file %s changed while it was opened", path)
-	}
-	if err := checkSecretFile(path, opened); err != nil {
-		return "", err
-	}
-	content, err := io.ReadAll(io.LimitReader(file, maxSecretFileBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("read LiveKit secret file: %w", err)
-	}
-	if len(content) > maxSecretFileBytes {
-		return "", fmt.Errorf("LiveKit secret file %s holds more than %d bytes", path, maxSecretFileBytes)
-	}
-	secret := strings.TrimRight(string(content), " \t\r\n")
-	if secret == "" {
-		return "", fmt.Errorf("LiveKit secret file %s is empty", path)
-	}
-	return secret, nil
+	return startupfile.ReadSecret(path, secretFileRule)
 }
 
-// checkSecretFile refuses a secret file that is not a regular file or
-// that group or others can access.
-func checkSecretFile(path string, info os.FileInfo) error {
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("LiveKit secret file %s is not a regular file", path)
-	}
-	if mode := info.Mode().Perm(); mode&secretFileModeMask != 0 {
-		return fmt.Errorf("LiveKit secret file %s has mode %v; allow access for its owner only", path, mode)
-	}
-	return nil
+var secretFileRule = startupfile.Rule{
+	Label:     "LiveKit secret file",
+	Forbidden: startupfile.OwnerOnly,
+	Limit:     maxSecretFileBytes,
 }
 
 // unsyncedClock reports no usable venue UTC. The service then refuses
@@ -228,12 +212,46 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	servers, err := newServers(cfg, service, logger)
+	if err != nil {
+		return err
+	}
 	logger.Info("event service started", "sweep_interval", admission.ExpirySweepInterval)
-	if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+	if err := runUntilDone(ctx, sweeper, servers); err != nil {
 		return err
 	}
 	logger.Info("event service stopped")
 	return nil
+}
+
+// runUntilDone runs the sweeper and every API server until ctx ends. A
+// server that fails stops the others and the sweeper, so the process
+// exits instead of running without one of its APIs.
+func runUntilDone(ctx context.Context, sweeper *admission.ExpirySweeper, servers []*apiServer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	serverDone := make(chan error, len(servers))
+	for _, server := range servers {
+		go func() {
+			err := server.run(ctx)
+			cancel()
+			serverDone <- err
+		}()
+	}
+	errs := []error{ignoreCancellation(sweeper.Run(ctx))}
+	cancel()
+	for range servers {
+		errs = append(errs, <-serverDone)
+	}
+	return errors.Join(errs...)
+}
+
+// ignoreCancellation drops the error a clean shutdown produces.
+func ignoreCancellation(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
 
 func main() {

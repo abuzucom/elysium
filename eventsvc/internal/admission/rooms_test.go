@@ -118,6 +118,57 @@ func TestRevokeReportsRoomRemovalFailure(t *testing.T) {
 	}
 }
 
+func TestRevokeMarksRoomRemovalFailure(t *testing.T) {
+	f := newFixture(t)
+	admission := f.admit(t, newTestDevice(t))
+	f.rooms.setErr(errRoomService)
+	err := f.service.Revoke(context.Background(), testEventID, admission.DeviceID, admission.ID)
+	if !errors.Is(err, ErrRoomRemovalFailed) {
+		t.Fatalf("error = %v, want ErrRoomRemovalFailed", err)
+	}
+	// The cause stays reachable for logs and for callers that match it.
+	if !errors.Is(err, errRoomService) {
+		t.Fatalf("error = %v, want it to wrap the room service error", err)
+	}
+	stored, _ := f.service.cfg.Store.Admission(testEventID, admission.DeviceID)
+	if !stored.Revoked || stored.RoomRemoved {
+		t.Fatalf("stored admission %+v, want revoked and still in the room", stored)
+	}
+}
+
+func TestRevokeRefusalsAreNotRoomRemovalFailures(t *testing.T) {
+	f := newFixture(t)
+	device := newTestDevice(t)
+	old := f.admit(t, device)
+	f.admit(t, device)
+	f.rooms.setErr(errRoomService)
+	cases := []struct {
+		name        string
+		deviceID    string
+		admissionID string
+		want        error
+	}{
+		{"device without admission", "missing", "", ErrNoAdmission},
+		{"replaced admission", old.DeviceID, old.ID, ErrAdmissionChanged},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := f.service.Revoke(context.Background(), testEventID, tc.deviceID, tc.admissionID)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+			// A refusal revokes nothing, so it must not read as a
+			// revocation whose room removal is still owed.
+			if errors.Is(err, ErrRoomRemovalFailed) {
+				t.Fatalf("error = %v, want no ErrRoomRemovalFailed", err)
+			}
+		})
+	}
+	if calls := f.rooms.take(); len(calls) != 0 {
+		t.Fatalf("refused revocations made removals %v, want none", calls)
+	}
+}
+
 func TestExpireAdmissionsRemovesEndedAdmissions(t *testing.T) {
 	f := newFixture(t)
 	first := f.admit(t, newTestDevice(t))

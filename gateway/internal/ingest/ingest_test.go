@@ -34,6 +34,10 @@ const (
 	// testPayloadBytes approximates one 10 ms frame at 256 kbps. The
 	// payloads are synthetic bytes, not encoded Opus.
 	testPayloadBytes = 320
+	// testBurstPackets is how many packets a test sends before it reads
+	// them back. The default Linux UDP receive buffer holds about 166 of
+	// these datagrams, so one unread burst must stay well below that.
+	testBurstPackets = 32
 )
 
 var loopback = &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0}
@@ -159,6 +163,26 @@ func readPackets(t *testing.T, session *Session, count int) []*rtp.Packet {
 	return received
 }
 
+// sendInBursts writes packets in bursts and reads each burst back before
+// it sends the next. A real source sends one packet every 10 ms. A test
+// that writes every packet at once depends on the gateway read loop
+// running during the burst, because the kernel drops datagrams beyond
+// its receive buffer.
+func sendInBursts(t *testing.T, source *Source, session *Session, packets []*rtp.Packet) []*rtp.Packet {
+	t.Helper()
+	received := make([]*rtp.Packet, 0, len(packets))
+	for start := 0; start < len(packets); start += testBurstPackets {
+		burst := packets[start:min(start+testBurstPackets, len(packets))]
+		for _, packet := range burst {
+			if err := source.WriteRTP(packet); err != nil {
+				t.Fatalf("WriteRTP() error = %v", err)
+			}
+		}
+		received = append(received, readPackets(t, session, len(burst))...)
+	}
+	return received
+}
+
 func TestIngestDeliversOpusPayloadsUnchanged(t *testing.T) {
 	gatewayCert := newTestCertificate(t, "gateway")
 	sourceCert := newTestCertificate(t, "dj-computer")
@@ -170,12 +194,7 @@ func TestIngestDeliversOpusPayloadsUnchanged(t *testing.T) {
 	session := acceptSession(t, gateway)
 	sent := syntheticPackets(testPacketCount)
 
-	for _, packet := range sent {
-		if err := source.WriteRTP(packet); err != nil {
-			t.Fatalf("WriteRTP() error = %v", err)
-		}
-	}
-	received := readPackets(t, session, len(sent))
+	received := sendInBursts(t, source, session, sent)
 
 	if got := session.SourceFingerprint(); got != certificateFingerprint(sourceCert) {
 		t.Errorf("SourceFingerprint() = %x, want %x", got, certificateFingerprint(sourceCert))

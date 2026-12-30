@@ -17,8 +17,8 @@ import (
 
 // GatewayConfig configures the ingest listener.
 //
-// HandshakeTimeout, MaxSources, and QueuePackets are experimental values
-// with no defaults. See docs/backlog.md.
+// HandshakeTimeout, MaxSources, QueuePackets, and IdleTimeout are
+// experimental values with no defaults. See docs/backlog.md.
 type GatewayConfig struct {
 	// Certificate authenticates the gateway to sources.
 	Certificate tls.Certificate
@@ -32,6 +32,11 @@ type GatewayConfig struct {
 	// QueuePackets bounds decrypted RTP packets buffered per session.
 	// The gateway drops and counts packets beyond this bound.
 	QueuePackets int
+	// IdleTimeout closes a session that receives no authenticated RTP
+	// for this long, and frees its source slot. A source that crashes
+	// sends no DTLS close, so without it the session and its slot stay
+	// until the gateway closes. Zero turns the timeout off.
+	IdleTimeout time.Duration
 }
 
 func (cfg GatewayConfig) validate() error {
@@ -46,6 +51,8 @@ func (cfg GatewayConfig) validate() error {
 		return fmt.Errorf("%w: max sources must be positive", ErrInvalidConfig)
 	case cfg.QueuePackets <= 0:
 		return fmt.Errorf("%w: queue packets must be positive", ErrInvalidConfig)
+	case cfg.IdleTimeout < 0:
+		return fmt.Errorf("%w: idle timeout must not be negative", ErrInvalidConfig)
 	}
 	return nil
 }
@@ -176,7 +183,9 @@ func (g *Gateway) dispatch(datagram []byte, remote *net.UDPAddr) {
 func (g *Gateway) dispatchDTLS(datagram []byte, remote *net.UDPAddr) {
 	g.mu.Lock()
 	peer, ok := g.peers[remote.String()]
-	if !ok {
+	// Only a ClientHello opens a peer. Other records from an unknown
+	// address take no source slot.
+	if !ok && startsHandshake(datagram) {
 		peer = g.addPeerLocked(remote)
 	}
 	g.mu.Unlock()
@@ -210,10 +219,19 @@ func (g *Gateway) removePeer(peer *gatewayPeer) {
 	}
 	session := peer.session
 	g.mu.Unlock()
-	peer.dtls.Close()
-	if session != nil {
-		session.markClosed()
+	if session == nil {
+		peer.dtls.Close()
+		return
 	}
+	// A close from the gateway side may still be writing its DTLS close
+	// alert. The DTLS library marks the conn closed before that write,
+	// which already ended drainDTLS. The datagram path must stay open
+	// until the write is done, or the source never learns about the
+	// close.
+	session.endMu.Lock()
+	peer.dtls.Close()
+	session.endMu.Unlock()
+	session.markClosed()
 }
 
 func (g *Gateway) dispatchRTP(datagram []byte, remote *net.UDPAddr) {
@@ -246,6 +264,9 @@ func (g *Gateway) servePeer(peer *gatewayPeer) {
 	if err != nil {
 		return
 	}
+	// The watch starts before the read loop can see the session, so the
+	// lock below orders its fields ahead of the first packet.
+	defer g.watchIdle(session)()
 	g.mu.Lock()
 	peer.session = session
 	g.mu.Unlock()
@@ -286,7 +307,24 @@ func (g *Gateway) newSession(peer *gatewayPeer, conn *dtls.Conn) (*Session, erro
 		srtp:        contexts.remote,
 		packets:     make(chan *rtp.Packet, g.cfg.QueuePackets),
 		done:        make(chan struct{}),
+		closeConn:   conn.Close,
 	}, nil
+}
+
+// watchIdle closes the session when no authenticated RTP arrives within
+// the idle timeout. The close ends drainDTLS, and servePeer then frees
+// the source slot. The returned function stops the watch.
+func (g *Gateway) watchIdle(session *Session) func() {
+	if g.cfg.IdleTimeout <= 0 {
+		return func() {}
+	}
+	session.idleTimeout = g.cfg.IdleTimeout
+	session.idle = time.AfterFunc(g.cfg.IdleTimeout, func() {
+		// A close error changes nothing, because the session ends either
+		// way.
+		_ = session.end(func() { session.endedIdle.Store(true) })
+	})
+	return func() { session.idle.Stop() }
 }
 
 // drainDTLS reads post-handshake DTLS records so alerts and close_notify
@@ -309,12 +347,56 @@ type Session struct {
 	packets chan *rtp.Packet
 	dropped atomic.Uint64
 
+	// idle fires when no authenticated RTP arrives within idleTimeout.
+	// It stays nil when the gateway sets no idle timeout. Both fields
+	// are set before the read loop can see the session.
+	idle        *time.Timer
+	idleTimeout time.Duration
+	endedIdle   atomic.Bool
+
+	// closeConn closes the DTLS conn of the session. endMu serializes
+	// the one close from the gateway side with the cleanup of the peer,
+	// so the DTLS close alert leaves before the datagram path shuts.
+	closeConn func() error
+	endMu     sync.Mutex
+	ended     bool
+	endErr    error
+
 	closeOnce sync.Once
 	done      chan struct{}
 }
 
 // SourceFingerprint returns the pinned fingerprint the source presented.
 func (s *Session) SourceFingerprint() Fingerprint { return s.fingerprint }
+
+// Close ends the session from the gateway side and frees its source
+// slot. The source receives a DTLS close. Queued packets stay readable.
+// The slot is free once ReadRTP reports ErrClosed. Close is safe to call
+// more than once and after the session ended by itself.
+func (s *Session) Close() error {
+	return s.end(func() {})
+}
+
+// end closes the DTLS conn once from the gateway side. mark runs first
+// and only for the call that performs the close, so it records why the
+// session ended. Closing the conn ends drainDTLS, and servePeer then
+// frees the slot and marks the session closed.
+func (s *Session) end(mark func()) error {
+	s.endMu.Lock()
+	defer s.endMu.Unlock()
+	if s.ended {
+		return s.endErr
+	}
+	s.ended = true
+	mark()
+	s.endErr = ignoreClosed(s.closeConn())
+	return s.endErr
+}
+
+// EndedIdle reports whether the idle timeout closed the session. It
+// stays false when the source closed the session or the gateway shut
+// down.
+func (s *Session) EndedIdle() bool { return s.endedIdle.Load() }
 
 // RemoteAddr returns the source UDP address.
 func (s *Session) RemoteAddr() *net.UDPAddr { return s.remote }
@@ -347,6 +429,11 @@ func (s *Session) receive(datagram []byte) {
 	if err != nil {
 		s.dropped.Add(1)
 		return
+	}
+	// Only a packet that passed SRTP authentication counts as activity.
+	// A sender that spoofs the source address cannot hold the slot.
+	if s.idle != nil {
+		s.idle.Reset(s.idleTimeout)
 	}
 	packet := &rtp.Packet{}
 	if err := packet.Unmarshal(plaintext); err != nil {

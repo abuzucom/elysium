@@ -38,11 +38,27 @@ experimental until a human approves them. Approved choices live in
   packets. Both live as package constants.
 - SRTP protection profile order: AEAD_AES_128_GCM first, then
   AES128_CM_HMAC_SHA1_80 as a fallback for constrained broadcasters.
-- Handshake slot exhaustion. Any address can hold one of the limited
-  source slots until the handshake timeout. Rate limiting and network
-  segmentation (VLAN 20) remain open.
+- Handshake slot exhaustion. Any address that sends a ClientHello can
+  hold one of the limited source slots until the handshake timeout.
+  Rate limiting and network segmentation (VLAN 20) remain open.
+- Only a ClientHello in epoch zero opens a peer. Any other DTLS record
+  from an unknown address takes no slot. A source answers a gateway
+  close with an encrypted alert. Before this rule, that alert held a
+  slot until the handshake timeout.
 - SRTCP from sources is dropped. Sender reports and feedback handling
   remain open.
+- Idle timeout. A session with no authenticated RTP for the configured
+  time closes and frees its source slot. The `ingest` package takes it
+  as caller configuration. Zero turns it off, and existing callers stay
+  unchanged. The approved gateway process default is 5 seconds
+  (`docs/decisions.md`).
+- Only RTP that passes SRTP authentication counts as activity. RTP
+  with a spoofed source address cannot hold a slot.
+- A source that completes the handshake and never sends RTP also goes
+  idle. `Session.EndedIdle` tells an idle close from a clean close.
+- A session that waits unaccepted still holds its place in the accept
+  queue after an idle close. A process that always accepts is not
+  affected.
 
 ## Gateway publishing (Gate 1 step 2 findings)
 
@@ -56,13 +72,84 @@ experimental until a human approves them. Approved choices live in
 - The `livekit-integration` CI job builds livekit-server v1.13.11 from the
   Go module proxy and runs the `-tags livekit` integration tests on pull
   requests that touch `gateway/`.
-- Publisher reconnection after a LiveKit restart remains open.
+- Publisher reconnection after a LiveKit restart stays out of the
+  process by decision. The gateway exits on the first loss, and a
+  supervisor restarts it (`docs/decisions.md`).
+
+## Gateway process (experimental configuration and findings)
+
+- `gateway/cmd/gateway` serves one event. `-room` takes the event
+  identifier from the event service. Listener tokens name the same
+  room.
+- Flag defaults: handshake timeout 10 seconds, 8 source slots, a
+  64-packet queue, and an idle timeout of 5 seconds. The process
+  refuses an idle timeout of zero.
+- The gateway joins the room as identity `gateway` and publishes the
+  track `program`. LiveKit keeps one session per identity, so a second
+  gateway for the same room replaces the first.
+- The newest pinned source takes the program over. The gateway closes
+  the earlier session, which frees its slot. RTP sequence numbers and
+  timestamps then jump to those of the new source. Subscribers see a
+  new stream epoch.
+- The LiveKit SDK reports a lost server as reconnecting at once. It
+  then retries for 61 seconds before it reports the final disconnect.
+  The process exits on the first report. A short signaling loss that
+  the SDK could have survived also costs a restart.
+- Measured with LiveKit v1.13.11 on loopback: the process exits
+  within one second of a killed server. A LiveKit server that
+  receives SIGTERM drains first and keeps the gateway connected.
+- `-livekit-url` must use `wss`. Plain `ws` works only on a loopback
+  host, because the join token travels over this connection.
+- `-allowed-source` takes SHA-256 certificate fingerprints as hex.
+  The start line logs the gateway's own fingerprint for sources to
+  pin. Certificate enrollment, rotation, and revocation remain open.
+- The log records the fingerprint and the UDP address of each source.
+  It records no payload and no secret.
+- The LiveKit SDK writes its own lines to stderr through the standard
+  `log` package. A sample held no secret and no token. Routing them
+  into the structured log needs a direct `livekit/protocol` import,
+  which awaits dependency approval.
+- A failed LiveKit connect reports the room name in its error. The
+  room name is the event identifier. The retention question for event
+  identifiers in logs covers it.
+- A source finishes its handshake a moment before the gateway
+  registers the session. The gateway drops RTP that arrives in
+  between. A source that sends at once can lose its first packets.
+- The gateway forwards abs-capture-time from the source unchanged. It
+  maps nothing to venue time yet, so D-010 stays open.
+- `gateway/cmd/testsource` is a test-only source. It sends one numbered
+  filler packet per 10 ms over DTLS-SRTP, with abs-capture-time from
+  the system clock on request. The payloads are not encoded Opus. A
+  listener cannot decode them.
+- The test source pins the gateway by the fingerprint from the gateway
+  start line. It exits with an error when the gateway ends its
+  session, for example after a takeover. It does not reconnect.
+- A source learns about the end of its session from the DTLS close
+  alert. A gateway process that dies sends none. The source then keeps
+  sending into nothing. Detection of a dead gateway remains open.
+- The DTLS library marks a connection closed before it writes the
+  close alert. The gateway holds the datagram path open until that
+  write is done. About one close in ten lost its alert before.
+- Measured with LiveKit v1.13.11 on loopback and both built programs:
+  a listener hears 200 of 200 packets with payloads unchanged. After a
+  takeover, the listener hears the new source in order. LiveKit
+  forwards the packets despite the jump in sequence numbers.
+- abs-capture-time carries 32 bits of NTP seconds. They wrap on
+  2036-02-07. `rtptime.EncodeNTPTime` wraps with them. A receiver must
+  resolve the era from its own clock.
+- A DJ-computer source program and its Opus encoder remain open.
 
 ## Venue time and sample mapping (experimental configuration)
 
 - Fresh limit, holdover limit, maximum oscillator drift, and step
-  threshold for the venue time service. The `venuetime` package takes
+  threshold for the venue time service. The estimator package takes
   them as caller configuration with no default values.
+- The estimator lives in `venuetimed/internal/venuetime`, in the venue
+  time daemon module (decision of 2026-12-29). The sample mapper stays
+  in `gateway/internal/venuetime`. No program runs the estimator yet.
+- Both packages keep their own copy of three small helpers for drift
+  scaling, UTC checks, and absolute durations. A shared home for them
+  remains open until the daemon client lands in `common/`.
 - Source priority: GPS above NTP. NTP may replace GPS only after GPS
   leaves the fresh window. A correction beyond the step threshold starts
   a new venue epoch instead of silently rewriting the timeline.
@@ -73,7 +160,35 @@ experimental until a human approves them. Approved choices live in
   configured source drift bound.
 - Anchor derivation from abs-capture-time and gateway receive time, and
   network delay estimation, remain open.
-- GPS and NTP adapters and RouterOS feasibility remain open.
+- The daemon program and its client remain open
+  (`docs/contracts/venue-time-api-v0.md`). A GPS adapter and RouterOS
+  feasibility remain open.
+
+## NTP client (experimental configuration and findings)
+
+- `venuetimed/internal/ntp` asks every configured server once per round
+  and returns one reference. No program runs it yet.
+- The uncertainty limit is 50 ms (decision of 2026-12-29), the caution
+  level of D-021. It bounds each answer and the agreed result. The
+  daemon increment sets it as an experimental flag default. A server
+  whose network delay alone reaches 100 ms never passes it.
+- The round timeout still needs a value from the daemon increment.
+- Servers agree when their uncertainty intervals share an instant. The
+  largest agreeing group wins. When groups tie, the result spans all of
+  them. A span beyond the uncertainty limit fails the round.
+- With a minimum of 1, one server that agrees with no other can still
+  fail the round or widen the result. It cannot win a far split alone.
+- The client never reads the system clock. It resolves the 32-bit NTP
+  seconds against 2026-01-01 and accepts instants for 50 years from
+  then. A server at the Unix epoch falls outside that window.
+- Plain NTP carries no authentication. A random cookie rejects forgers
+  that do not see the request. An attacker on the path to enough
+  servers can still shift venue time.
+- A kiss-o'-death answer fails that server for the round and reports
+  its code. The daemon loop must slow down on RATE and stop asking on
+  DENY and RSTR.
+- Behavior around a leap second remains open. Servers that smear the
+  leap can disagree with servers that step.
 
 ## Native lag detection (experimental behavior)
 
@@ -259,6 +374,13 @@ These Gate 0 findings remain unverified.
   so approval of a device waits with `ErrRemovalPending` while a
   removal call for it runs, from `Revoke` or the sweep. The request
   stays open, and staff approve it once the call ends.
+- A `Revoke` whose room removal fails returns an error that matches
+  `ErrRoomRemovalFailed` and wraps the cause. The admission stays
+  revoked. Every other `Revoke` error means nothing was revoked. The
+  HTTP layer answers 202 for it (`docs/contracts/event-api-v0.md`).
+- `LookupAdmission` returns a device's current admission for an event
+  under the service lock. A replacement hides the admission it
+  replaced. The staff lookup route reads it.
 - A failed expiry removal is recorded on the admission (`RemovalDue`).
   Like a failed revocation removal, it holds approval of the device
   back with `ErrRemovalPending` until a removal succeeds, even if the
@@ -295,12 +417,12 @@ These Gate 0 findings remain unverified.
   store, logs sweep errors with `log/slog`, and stops on SIGINT or
   SIGTERM. Flags give the LiveKit URL and API key. The API secret comes
   from the file named by `-livekit-secret-file`, which only its owner
-  may read. `-max-clock-offset` defaults to 5 seconds. The HTTP API
-  arrives in a later increment, so the process holds no events yet.
-- Until the gateway venue time service has an adapter to `VenueClock`,
-  the process reports venue time as unsynchronized. Approval, token
-  issuance and the sweep then refuse, and each sweep pass logs that
-  venue time is not usable. `-dev-system-clock` treats the system clock
+  may read. `-max-clock-offset` defaults to 5 seconds. The staff API
+  creates events. Events live in memory and end with the process.
+- Until the event service has a client of the venue time daemon behind
+  `VenueClock`, the process reports venue time as unsynchronized.
+  Approval, token issuance and the sweep then refuse, and each sweep
+  pass logs that venue time is not usable. `-dev-system-clock` treats the system clock
   as synchronized venue UTC for local testing only and logs a warning.
   It refuses to start unless the LiveKit URL is on a loopback host, so a
   dev process can never reach a venue's LiveKit.
@@ -311,10 +433,53 @@ These Gate 0 findings remain unverified.
   runs on the controller's loopback interface. Removing an absent participant counts as success. Checked
   against LiveKit v1.13.11: an absent participant returns not found,
   and a wrong secret returns unauthenticated.
-- Token issuance accepts only a usable venue estimate. The gateway
-  `venuetime` service needs an adapter to the `VenueClock` interface.
-- Open in later increments: the HTTP API, invitation enrollment with
-  email codes, staff sign-in, persistent storage, and retention.
+- Token issuance accepts only a usable venue estimate. The venue time
+  daemon needs a client behind the `VenueClock` interface.
+- Open in later increments: invitation enrollment with email codes,
+  staff sign-in, persistent storage, and retention.
+
+## Event service HTTP API (experimental configuration and findings)
+
+- `docs/contracts/event-api-v0.md` is the approved contract. The
+  listener API and the staff API exist in `eventsvc/internal/httpapi`.
+- Request bodies hold at most 4096 bytes. Request headers hold at most
+  8192 bytes. Go adds 4096 bytes of slack to the header limit.
+- The header read timeout is 5 seconds. The read and write timeouts
+  are 15 seconds each. Open requests get 5 seconds to finish at
+  shutdown.
+- A 429 response carries `Retry-After` with the length of its rate
+  window, 60 seconds today.
+- The listener serves HTTP/1.1 only. HTTP/2 stays off until a need
+  appears.
+- `-listener-addr` starts the listener API. It needs
+  `-livekit-public-url`. `-listener-tls-cert-file` and
+  `-listener-tls-key-file` turn on TLS 1.3. Only the owner may read
+  the key file. Each TLS file holds at most 1 MiB.
+- Plain HTTP works only when the bound address is loopback. The bound
+  address decides, not the configured host name.
+- The HTTP layer refuses a malformed body, a missing field, and a
+  malformed event identifier before the admission core runs. Those
+  refusals cost no rate budget. Each costs one bounded parse.
+- The HTTP server's own error lines hold peer addresses. The process
+  logs the fixed line `listener API connection error` in their place.
+  The cause of a failed handshake therefore stays out of the log.
+- A handler panic becomes an `internal` response. The log records the
+  route pattern and the panic value without the peer address.
+- `-staff-addr` starts the staff API over plain HTTP. The process
+  refuses to start when the bound address is not loopback. The staff
+  API performs no authentication until staff sign-in lands.
+  `approver_id` stays an unverified operator label.
+- The staff API draws each event identifier from 16 random bytes. An
+  identifier collision would read as `invalid_argument`. The chance is
+  negligible.
+- A revocation keeps running when the staff client disconnects. The
+  room call stays bounded by its own 10-second timeout.
+- A revocation whose room removal failed answers 202. The log records
+  the cause with the route pattern.
+- The expiry sweep logs the event identifier with each failure. Event
+  identifiers are now unguessable by design. Whether the controller
+  log may hold them needs the same retention decision as device
+  identifiers.
 
 ## Calendar and scheduling
 

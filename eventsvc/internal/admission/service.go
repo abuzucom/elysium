@@ -315,7 +315,8 @@ func findByCode(requests []Request, code string) (Request, bool) {
 
 // Revoke marks an admission revoked and removes the device from the event
 // room. Refresh stops at once. The admission stays revoked when removal
-// fails. A repeated Revoke retries the removal.
+// fails. Revoke then returns an error that matches ErrRoomRemovalFailed
+// and wraps the cause. A repeated Revoke retries the removal.
 func (s *Service) Revoke(ctx context.Context, eventID, deviceID, admissionID string) error {
 	admission, alreadyRemoved, err := s.markRevoked(eventID, deviceID, admissionID)
 	if err != nil {
@@ -331,10 +332,27 @@ func (s *Service) Revoke(ctx context.Context, eventID, deviceID, admissionID str
 		// The sweep retries the removal. Approval of the device waits
 		// until it succeeds.
 		s.addRetryRemoval(eventID, deviceID)
-		return fmt.Errorf("admission revoked, room removal failed: %w", err)
+		return fmt.Errorf("%w: %w", ErrRoomRemovalFailed, err)
 	}
 	s.markRoomRemoved(admission)
 	return nil
+}
+
+// LookupAdmission returns the device's current admission for the event.
+// Staff read its ID from here to revoke it. A replacement admission
+// hides the one it replaced. Staff authentication happens before this
+// call and stays outside this package.
+func (s *Service) LookupAdmission(eventID, deviceID string) (Admission, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.event(eventID); err != nil {
+		return Admission{}, err
+	}
+	admission, ok := s.cfg.Store.Admission(eventID, deviceID)
+	if !ok {
+		return Admission{}, ErrNoAdmission
+	}
+	return admission, nil
 }
 
 // markRevoked revokes the admission and starts a pending removal in one

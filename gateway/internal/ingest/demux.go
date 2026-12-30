@@ -177,3 +177,31 @@ func (c *datagramConn) SetReadDeadline(t time.Time) error {
 // SetWriteDeadline implements net.PacketConn. UDP writes do not block on
 // the peer, so the conn ignores write deadlines.
 func (c *datagramConn) SetWriteDeadline(time.Time) error { return nil }
+
+// DTLS record layout (RFC 6347 section 4.1): content type, version,
+// epoch, sequence number, and length, then the fragment. A handshake
+// fragment starts with its message type.
+const (
+	dtlsRecordHeaderBytes    = 13
+	dtlsEpochOffset          = 3
+	dtlsContentTypeHandshake = 22
+	dtlsHandshakeClientHello = 1
+)
+
+// startsHandshake reports whether a DTLS datagram opens a handshake: a
+// ClientHello in epoch zero. Only such a datagram may create a peer.
+// Any other record from an unknown address, such as the encrypted alert
+// a source sends after the gateway closed its session, would otherwise
+// hold a source slot until the handshake timeout.
+func startsHandshake(datagram []byte) bool {
+	if len(datagram) <= dtlsRecordHeaderBytes {
+		return false
+	}
+	if datagram[0] != dtlsContentTypeHandshake {
+		return false
+	}
+	if datagram[dtlsEpochOffset] != 0 || datagram[dtlsEpochOffset+1] != 0 {
+		return false
+	}
+	return datagram[dtlsRecordHeaderBytes] == dtlsHandshakeClientHello
+}
