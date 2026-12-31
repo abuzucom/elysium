@@ -5,7 +5,7 @@
       "secrets": [
         "OLLAMA_API_KEY"
       ],
-      "sha256": "9f04e998e7367f9080934d09948343994abea7a18539e9fdb7ed6db70eb31da2",
+      "sha256": "ed54f461ac531b05102f1a93258f481ec6ada93beaa1fd9bbc06ddf5e6ce1f5c",
       "reusable_workflows": {
         "abuzucom/agents-personas/.github/workflows/adorno-ui-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6": null,
         "abuzucom/agents-personas/.github/workflows/generay-time-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6": null,

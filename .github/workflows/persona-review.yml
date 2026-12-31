@@ -8,8 +8,8 @@ name: persona-review
 #
 # A workflow_run job runs this file from the default branch, so a pull
 # request cannot edit it. The engine reads the pull request head as git
-# objects and never executes it. A review of a fork pull request fails
-# before any job receives the provider key.
+# objects and never executes it. No review starts for a fork pull request.
+# The engine refuses a fork head as well.
 #
 # Upgrade: docs/pr-review.md lists the steps. Every uses: pin and every
 # personas_ref in this file and in persona-review-labels.yml must name one
@@ -27,7 +27,8 @@ jobs:
   foucault:
     if: >-
       github.event.workflow_run.event == 'pull_request_target' &&
-      github.event.workflow_run.conclusion == 'success'
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     permissions:
       checks: write
       contents: read
@@ -51,7 +52,8 @@ jobs:
   euler:
     if: >-
       github.event.workflow_run.event == 'pull_request_target' &&
-      github.event.workflow_run.conclusion == 'success'
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     permissions:
       checks: write
       contents: read
@@ -77,7 +79,8 @@ jobs:
   freeman:
     if: >-
       github.event.workflow_run.event == 'pull_request_target' &&
-      github.event.workflow_run.conclusion == 'success'
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     permissions:
       checks: write
       contents: read
