@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:listener/join/event_client.dart';
 import 'package:listener/join/venue_authority.dart';
 import 'package:listener/listen/program_player.dart';
@@ -20,8 +22,14 @@ class FakePlayer implements ProgramPlayer {
     await _onPlay?.call(this);
   }
 
+  /// Holds each stop until the test completes it.
+  Completer<void>? holdStop;
+
   @override
-  Future<void> stop() async => stops++;
+  Future<void> stop() async {
+    stops++;
+    await holdStop?.future;
+  }
 }
 
 /// Creates players and keeps them for the test.

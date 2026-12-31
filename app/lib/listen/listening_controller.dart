@@ -68,6 +68,10 @@ class ListeningController extends ChangeNotifier {
   /// Counts the sessions. A late answer of an older one changes nothing.
   int _session = 0;
   ProgramPlayer? _player;
+
+  /// Completes when every earlier player gave the audio back. A new player
+  /// would otherwise lose the audio to the end of an old one.
+  Future<void> _closed = Future.value();
   bool _hasProgram = false;
   bool _isReconnecting = false;
 
@@ -82,6 +86,7 @@ class ListeningController extends ChangeNotifier {
     _publish(const ListeningConnecting());
     try {
       final token = await _freshToken();
+      await _closed;
       if (session != _session) {
         return;
       }
@@ -89,8 +94,6 @@ class ListeningController extends ChangeNotifier {
       _player = player;
       await player.play(token, _service.authority, (event) => _handle(session, event));
       if (session != _session) {
-        // The stop came before the connection existed.
-        await player.stop();
         return;
       }
       _publishPlaying();
@@ -111,8 +114,7 @@ class ListeningController extends ChangeNotifier {
   @override
   void dispose() {
     _session++;
-    unawaited(_player?.stop());
-    _player = null;
+    unawaited(_stopPlayer());
     super.dispose();
   }
 
@@ -141,12 +143,10 @@ class ListeningController extends ChangeNotifier {
   /// tell a revocation from a closed room.
   Future<void> _explainEnd() async {
     final session = ++_session;
-    final player = _player;
-    _player = null;
     _publish(const ListeningConnecting());
     var problem = JoinProblem.connectionLost;
     try {
-      await player?.stop();
+      await _stopPlayer();
       await _service.requestChallenge();
     } on Exception catch (error) {
       problem = _accessProblemOf(error);
@@ -162,10 +162,20 @@ class ListeningController extends ChangeNotifier {
       return;
     }
     _session++;
+    _publishEnd(problem);
+    await _stopPlayer();
+  }
+
+  /// Stops the current player and completes when it is closed.
+  Future<void> _stopPlayer() {
     final player = _player;
     _player = null;
-    _publishEnd(problem);
-    await player?.stop();
+    if (player != null) {
+      // A failed stop leaves nothing to recover. The next session uses a new
+      // room.
+      _closed = Future.wait([_closed, player.stop().then((_) {}, onError: (_) {})]);
+    }
+    return _closed;
   }
 
   /// Returns the current token, or a new one when the service asks for a

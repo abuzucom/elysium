@@ -56,6 +56,7 @@ abstract interface class ProgramPlayer {
   /// session does not start.
   Future<void> play(ListenerToken token, VenueAuthority authority, void Function(PlayerEvent) onEvent);
 
-  /// Leaves the room. A repeated call is safe.
+  /// Leaves the room and gives the audio back. During a start, the call waits
+  /// for the end of the start. A repeated call is safe.
   Future<void> stop();
 }

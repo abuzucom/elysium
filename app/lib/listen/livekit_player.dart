@@ -48,25 +48,60 @@ Exception programExceptionOf(Exception error) => switch (error) {
   _ => const VenueUnreachableException(),
 };
 
-/// Plays the program through the normal WebRTC output. This is the temporary
-/// exception to D-012 and D-013 (docs/decisions.md).
-///
-/// The native part of LiveKit runs on a phone only. No automatic test
-/// covers this class. The functions above hold its decisions.
-class LiveKitPlayer implements ProgramPlayer {
+/// The audio output of the phone.
+abstract interface class ProgramAudio {
+  Future<void> prepare();
+
+  /// Lets other audio apps play again.
+  Future<void> release();
+}
+
+/// Controls the audio of the phone through LiveKit. The native part runs on
+/// a phone only. No automatic test covers this class, so it holds no decision.
+class PhoneAudio implements ProgramAudio {
+  const PhoneAudio();
+
   static bool _isInitialized = false;
 
-  Room? _room;
-  EventsListener<RoomEvent>? _listener;
-
   @override
-  Future<void> play(ListenerToken token, VenueAuthority authority, void Function(PlayerEvent) onEvent) async {
+  Future<void> prepare() async {
     if (!_isInitialized) {
       await LiveKitClient.initialize(bypassVoiceProcessing: true, initialAudioSessionOptions: programAudio);
       _isInitialized = true;
     }
     await AudioManager.instance.setAudioSessionOptions(programAudio);
-    final room = Room(roomOptions: roomOptionsFor(authority));
+  }
+
+  @override
+  Future<void> release() => AudioManager.instance.deactivateAudioSession();
+}
+
+/// Plays the program through the normal WebRTC output. This is the temporary
+/// exception to D-012 and D-013 (docs/decisions.md).
+class LiveKitPlayer implements ProgramPlayer {
+  LiveKitPlayer({this._audio = const PhoneAudio(), this._newRoom = _createRoom});
+
+  final ProgramAudio _audio;
+  final Room Function(RoomOptions) _newRoom;
+
+  Room? _room;
+  EventsListener<RoomEvent>? _listener;
+  Future<void>? _starting;
+  Future<void>? _closing;
+
+  @override
+  Future<void> play(ListenerToken token, VenueAuthority authority, void Function(PlayerEvent) onEvent) =>
+      _starting = _start(token, authority, onEvent);
+
+  @override
+  Future<void> stop() => _closing ??= _close();
+
+  Future<void> _start(ListenerToken token, VenueAuthority authority, void Function(PlayerEvent) onEvent) async {
+    await _audio.prepare();
+    if (_closing != null) {
+      return;
+    }
+    final room = _newRoom(roomOptionsFor(authority));
     var isJoined = false;
     _room = room;
     _listener = room.createListener()
@@ -88,17 +123,21 @@ class LiveKitPlayer implements ProgramPlayer {
     isJoined = true;
   }
 
-  @override
-  Future<void> stop() async {
-    final room = _room;
-    if (room == null) {
-      return;
+  /// Closes the session once the start is over. LiveKit cannot leave a room
+  /// that it still joins. The timeouts of LiveKit bound the wait.
+  Future<void> _close() async {
+    // The caller of play() receives a failure of the start.
+    await _starting?.then((_) {}, onError: (_) {});
+    try {
+      await _listener?.dispose();
+      await _room?.disconnect();
+    } finally {
+      try {
+        await _room?.dispose();
+      } finally {
+        await _audio.release();
+      }
     }
-    _room = null;
-    await _listener?.dispose();
-    await room.disconnect();
-    await room.dispose();
-    await AudioManager.instance.deactivateAudioSession();
   }
 
   void _reportProgram(Participant participant, Track track, bool isAudible, void Function(PlayerEvent) onEvent) {
@@ -107,3 +146,5 @@ class LiveKitPlayer implements ProgramPlayer {
     }
   }
 }
+
+Room _createRoom(RoomOptions options) => Room(roomOptions: options);

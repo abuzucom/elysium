@@ -123,8 +123,30 @@ void main() {
     await start;
 
     expect(controller.state, readyWith(null));
-    // The player may finish its connection after the first stop.
-    expect(players.created.single.stops, greaterThanOrEqualTo(2));
+    expect(players.created.single.stops, 1);
+  });
+
+  test('a new start waits until the old session is closed', () async {
+    await controller.play();
+    final old = players.created.single..holdStop = Completer<void>();
+    final stopping = controller.stop();
+    final start = controller.play();
+    await pumpEventQueue();
+    expect(players.created, hasLength(1));
+
+    old.holdStop!.complete();
+    await Future.wait([stopping, start]);
+    expect(players.created, hasLength(2));
+    expect(controller.state, playing(hasProgram: false));
+  });
+
+  test('a failed stop does not prevent a new start', () async {
+    await controller.play();
+    players.created.single.holdStop = Completer<void>()..completeError(TimeoutException('late'));
+    await controller.stop();
+    await controller.play();
+
+    expect(controller.state, playing(hasProgram: false));
   });
 
   test('a stop during the token request starts no player', () async {
