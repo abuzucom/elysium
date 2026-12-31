@@ -91,7 +91,7 @@ func TestRequestAdmissionRejectsBadSignature(t *testing.T) {
 	device := newTestDevice(t)
 	other := newTestDevice(t)
 	request := device.admissionRequest(t, testEventID)
-	request.Signature = other.sign(t, RequestMessage(testEventID, device.der))
+	request.Signature = other.sign(t, RequestMessage(testEventID, testAuthority, device.der))
 	if _, err := f.service.RequestAdmission(testSource, request); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("error = %v, want ErrBadSignature", err)
 	}
@@ -358,7 +358,7 @@ func TestIssueTokenRejectsBadSignature(t *testing.T) {
 	}
 	other := newTestDevice(t)
 	request := device.tokenRequest(t, testEventID, challenge)
-	request.Signature = other.sign(t, SessionMessage(testEventID, challenge))
+	request.Signature = other.sign(t, SessionMessage(testEventID, testAuthority, challenge))
 	if _, err := f.service.IssueToken(request); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("error = %v, want ErrBadSignature", err)
 	}

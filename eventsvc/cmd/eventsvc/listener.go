@@ -64,8 +64,9 @@ func validateListenerFlags(cfg config) error {
 	hasCert := cfg.listenerTLSCertFile != ""
 	hasKey := cfg.listenerTLSKeyFile != ""
 	if cfg.listenerAddr == "" {
-		if hasCert || hasKey || cfg.liveKitPublicURL != "" {
-			return errors.New("-listener-tls-cert-file, -listener-tls-key-file, and -livekit-public-url require -listener-addr")
+		if hasCert || hasKey || cfg.liveKitPublicURL != "" || cfg.venueCAFile != "" {
+			return errors.New("-listener-tls-cert-file, -listener-tls-key-file, -livekit-public-url, and -venue-ca-cert-file " +
+				"require -listener-addr")
 		}
 		return nil
 	}
@@ -74,6 +75,9 @@ func validateListenerFlags(cfg config) error {
 	}
 	if cfg.liveKitPublicURL == "" {
 		return errors.New("-listener-addr requires -livekit-public-url")
+	}
+	if cfg.venueCAFile == "" {
+		return errors.New("-listener-addr requires -venue-ca-cert-file")
 	}
 	if hasCert != hasKey {
 		return errors.New("-listener-tls-cert-file and -listener-tls-key-file must be set together")
@@ -147,16 +151,17 @@ func newStaffServer(cfg config, service httpapi.StaffService, logger *slog.Logge
 
 // newListenerServer builds the listener API and binds its address. It
 // refuses plain HTTP on any address that is not loopback.
-func newListenerServer(cfg config, service httpapi.ListenerService, logger *slog.Logger) (*apiServer, error) {
+func newListenerServer(cfg config, authority venueAuthority, service httpapi.ListenerService, logger *slog.Logger) (*apiServer, error) {
 	handler, err := httpapi.NewListenerHandler(httpapi.ListenerConfig{
 		Service:    service,
 		LiveKitURL: cfg.liveKitPublicURL,
+		VenueCA:    authority.der(),
 		Logger:     logger,
 	})
 	if err != nil {
 		return nil, err
 	}
-	tlsConfig, err := loadListenerTLS(cfg)
+	tlsConfig, err := loadListenerTLS(cfg, authority)
 	if err != nil {
 		return nil, err
 	}
@@ -179,8 +184,8 @@ func newListenerServer(cfg config, service httpapi.ListenerService, logger *slog
 
 // loadListenerTLS returns the TLS configuration from the certificate and
 // key files, or nil when none are set. The listener accepts TLS 1.3
-// only.
-func loadListenerTLS(cfg config) (*tls.Config, error) {
+// only. The certificate must verify against the venue authority.
+func loadListenerTLS(cfg config, authority venueAuthority) (*tls.Config, error) {
 	if cfg.listenerTLSCertFile == "" {
 		return nil, nil
 	}
@@ -195,6 +200,9 @@ func loadListenerTLS(cfg config) (*tls.Config, error) {
 	pair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("load listener TLS certificate and key: %w", err)
+	}
+	if err := authority.verifyServer(pair.Certificate); err != nil {
+		return nil, err
 	}
 	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}}, nil
 }
@@ -238,10 +246,10 @@ func (s *apiServer) run(ctx context.Context) error {
 
 // newServers builds every API the configuration turns on. When one
 // fails to start, it releases the addresses already bound.
-func newServers(cfg config, service *admission.Service, logger *slog.Logger) ([]*apiServer, error) {
+func newServers(cfg config, authority venueAuthority, service *admission.Service, logger *slog.Logger) ([]*apiServer, error) {
 	servers := make([]*apiServer, 0, 2)
 	if cfg.listenerAddr != "" {
-		server, err := newListenerServer(cfg, service, logger)
+		server, err := newListenerServer(cfg, authority, service, logger)
 		if err != nil {
 			return nil, err
 		}

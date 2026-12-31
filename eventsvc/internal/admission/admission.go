@@ -89,7 +89,10 @@ var (
 	ErrTooManyChallenges    = errors.New("too many outstanding challenges")
 	ErrClockOffset          = errors.New("controller system clock is too far from venue UTC")
 	ErrRemovalPending       = errors.New("room removal for this device is still in progress")
-	ErrAdmissionChanged     = errors.New("admission was replaced since it was selected")
+	// ErrNoAuthority marks a signed device call in a process without a
+	// venue authority. Accepting it would leave the signature unbound.
+	ErrNoAuthority      = errors.New("no venue authority is configured")
+	ErrAdmissionChanged = errors.New("admission was replaced since it was selected")
 	// ErrRoomRemovalFailed marks a revocation that took effect while the
 	// room removal failed. The expiry sweep retries the removal.
 	ErrRoomRemovalFailed = errors.New("admission revoked, room removal failed")

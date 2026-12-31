@@ -526,8 +526,20 @@ These Gate 0 findings remain unverified.
   window, 60 seconds today.
 - The listener serves HTTP/1.1 only. HTTP/2 stays off until a need
   appears.
+- `-venue-ca-cert-file` names the venue authority certificate. The file
+  holds one PEM block and nothing else, not even comments. The log line
+  `venue authority loaded` holds the fingerprint for the join link.
+- The startup check of the listener certificate uses the controller
+  system clock. A controller with a wrong date refuses to start.
+- The authority certificate may itself carry the signature of another
+  authority. Dart 3.13.7 on Linux accepts such a certificate as the only
+  trust anchor (checked 2026-12-31). iOS and Android still need a check.
+- The startup check does not compare the listener certificate with the
+  address in the join link. The process does not know that address.
+- A process without the listener API holds no venue authority. Its
+  admission service refuses every signed device call.
 - `-listener-addr` starts the listener API. It needs
-  `-livekit-public-url`. `-listener-tls-cert-file` and
+  `-livekit-public-url` and `-venue-ca-cert-file`. `-listener-tls-cert-file` and
   `-listener-tls-key-file` turn on TLS 1.3. Only the owner may read
   the key file. Each TLS file holds at most 1 MiB.
 - Plain HTTP works only when the bound address is loopback. The bound

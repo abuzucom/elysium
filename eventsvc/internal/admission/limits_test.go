@@ -106,7 +106,7 @@ func TestChallengeRequestRejectsBadSignature(t *testing.T) {
 	device := newTestDevice(t)
 	f.admit(t, device)
 	request := device.challengeRequest(t, testEventID)
-	request.Signature = newTestDevice(t).sign(t, ChallengeRequestMessage(testEventID, device.der, request.Nonce))
+	request.Signature = newTestDevice(t).sign(t, ChallengeRequestMessage(testEventID, testAuthority, device.der, request.Nonce))
 	if _, err := f.service.Challenge(testSource, request); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("error = %v, want ErrBadSignature", err)
 	}

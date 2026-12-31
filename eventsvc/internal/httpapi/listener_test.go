@@ -545,7 +545,7 @@ func TestAccessLogHoldsNoRequestData(t *testing.T) {
 func TestNewListenerHandlerValidatesConfig(t *testing.T) {
 	f := newFixture(t)
 	logger := slog.New(slog.NewTextHandler(&syncBuffer{}, nil))
-	valid := ListenerConfig{Service: f.service, LiveKitURL: testLiveKitURL, Logger: logger}
+	valid := ListenerConfig{Service: f.service, LiveKitURL: testLiveKitURL, VenueCA: testVenueCA, Logger: logger}
 	if _, err := NewListenerHandler(valid); err != nil {
 		t.Fatalf("valid configuration: %v", err)
 	}
@@ -587,6 +587,20 @@ func TestNewListenerHandlerValidatesConfig(t *testing.T) {
 	noService.Service = nil
 	if _, err := NewListenerHandler(noService); err == nil {
 		t.Fatal("a configuration without a service was accepted")
+	}
+	for name, venueCA := range map[string][]byte{
+		"missing": nil, "empty": {}, "oversized": make([]byte, MaxVenueCABytes+1),
+	} {
+		cfg := valid
+		cfg.VenueCA = venueCA
+		if _, err := NewListenerHandler(cfg); err == nil {
+			t.Fatalf("a configuration with a %s venue certificate was accepted", name)
+		}
+	}
+	largest := valid
+	largest.VenueCA = make([]byte, MaxVenueCABytes)
+	if _, err := NewListenerHandler(largest); err != nil {
+		t.Fatalf("venue certificate at the size limit: %v", err)
 	}
 	noLogger := valid
 	noLogger.Logger = nil
@@ -643,6 +657,7 @@ func TestInternalFailureHidesDetail(t *testing.T) {
 	failing, err := NewListenerHandler(ListenerConfig{
 		Service:    brokenService{},
 		LiveKitURL: testLiveKitURL,
+		VenueCA:    testVenueCA,
 		Logger:     slog.New(slog.NewTextHandler(f.logs, nil)),
 	})
 	if err != nil {
@@ -668,6 +683,7 @@ func TestPanicBecomesInternalFailure(t *testing.T) {
 	panicking, err := NewListenerHandler(ListenerConfig{
 		Service:    panickingService{},
 		LiveKitURL: testLiveKitURL,
+		VenueCA:    testVenueCA,
 		Logger:     slog.New(slog.NewTextHandler(f.logs, nil)),
 	})
 	if err != nil {

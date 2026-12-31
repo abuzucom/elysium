@@ -32,11 +32,14 @@ const (
 	testRequestBody      = `{"public_key":"AAAA","signature":"AAAA"}`
 )
 
-// listenerArgs returns valid arguments with a loopback listener API.
-func listenerArgs(secretFile string) []string {
+// listenerArgs returns valid arguments with a loopback listener API and
+// a venue authority of its own.
+func listenerArgs(t *testing.T, secretFile string) []string {
+	t.Helper()
 	return append(validArgs(secretFile),
 		"-listener-addr", "127.0.0.1:0",
 		"-livekit-public-url", testPublicLiveKitURL,
+		"-venue-ca-cert-file", newTestVenue(t).caFile,
 	)
 }
 
@@ -96,11 +99,15 @@ func startListener(t *testing.T, args []string) (*apiServer, *syncBuffer) {
 	if err != nil {
 		t.Fatalf("parseConfig: %v", err)
 	}
-	service, err := newService(cfg, testSecret, logger)
+	authority, err := loadVenueAuthority(cfg)
+	if err != nil {
+		t.Fatalf("loadVenueAuthority: %v", err)
+	}
+	service, err := newService(cfg, testSecret, authority, logger)
 	if err != nil {
 		t.Fatalf("newService: %v", err)
 	}
-	server, err := newListenerServer(cfg, service, logger)
+	server, err := newListenerServer(cfg, authority, service, logger)
 	if err != nil {
 		t.Fatalf("newListenerServer: %v", err)
 	}
@@ -166,7 +173,7 @@ func TestParseConfigListenerFlags(t *testing.T) {
 	if cfg.listenerAddr != "" {
 		t.Fatalf("listener address %q, want none by default", cfg.listenerAddr)
 	}
-	cfg, err = parseConfig(append(listenerArgs(secretFile),
+	cfg, err = parseConfig(append(listenerArgs(t, secretFile),
 		"-listener-tls-cert-file", "cert.pem", "-listener-tls-key-file", "key.pem"), io.Discard)
 	if err != nil {
 		t.Fatalf("parseConfig with a TLS listener: %v", err)
@@ -176,16 +183,20 @@ func TestParseConfigListenerFlags(t *testing.T) {
 		t.Fatalf("listener configuration %+v does not hold the flag values", cfg)
 	}
 	refused := map[string][]string{
-		"listener without public LiveKit URL": append(base, "-listener-addr", "127.0.0.1:0"),
-		"certificate without key": append(listenerArgs(secretFile),
+		"listener without public LiveKit URL": append(base,
+			"-listener-addr", "127.0.0.1:0", "-venue-ca-cert-file", "ca.pem"),
+		"listener without venue authority": append(base,
+			"-listener-addr", "127.0.0.1:0", "-livekit-public-url", testPublicLiveKitURL),
+		"venue authority without listener": append(base, "-venue-ca-cert-file", "ca.pem"),
+		"certificate without key": append(listenerArgs(t, secretFile),
 			"-listener-tls-cert-file", "cert.pem"),
-		"key without certificate": append(listenerArgs(secretFile),
+		"key without certificate": append(listenerArgs(t, secretFile),
 			"-listener-tls-key-file", "key.pem"),
 		"public LiveKit URL without listener": append(base, "-livekit-public-url", testPublicLiveKitURL),
 		"certificate without listener": append(base,
 			"-listener-tls-cert-file", "cert.pem", "-listener-tls-key-file", "key.pem"),
 		"address without port": append(base,
-			"-listener-addr", "127.0.0.1", "-livekit-public-url", testPublicLiveKitURL),
+			"-listener-addr", "127.0.0.1", "-livekit-public-url", testPublicLiveKitURL, "-venue-ca-cert-file", "ca.pem"),
 	}
 	for name, args := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -198,7 +209,7 @@ func TestParseConfigListenerFlags(t *testing.T) {
 
 func TestListenerServerServesPlainHTTPOnLoopback(t *testing.T) {
 	secretFile := writeSecret(t, testSecret, 0o600)
-	server, logs := startListener(t, listenerArgs(secretFile))
+	server, logs := startListener(t, listenerArgs(t, secretFile))
 	response := postUnknownEvent(t, &http.Client{Timeout: 5 * time.Second}, "http://"+server.addr())
 	wantUnknownEvent(t, response)
 	if !strings.Contains(logs.String(), "route=/v0/events/{event_id}/admission-requests") {
@@ -208,18 +219,21 @@ func TestListenerServerServesPlainHTTPOnLoopback(t *testing.T) {
 
 func TestListenerServerRefusesPlainHTTPOffLoopback(t *testing.T) {
 	secretFile := writeSecret(t, testSecret, 0o600)
-	args := append(validArgs(secretFile),
-		"-listener-addr", "0.0.0.0:0", "-livekit-public-url", testPublicLiveKitURL)
+	args := append(listenerArgs(t, secretFile), "-listener-addr", "0.0.0.0:0")
 	cfg, err := parseConfig(args, io.Discard)
 	if err != nil {
 		t.Fatalf("parseConfig: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	service, err := newService(cfg, testSecret, logger)
+	authority, err := loadVenueAuthority(cfg)
+	if err != nil {
+		t.Fatalf("loadVenueAuthority: %v", err)
+	}
+	service, err := newService(cfg, testSecret, authority, logger)
 	if err != nil {
 		t.Fatalf("newService: %v", err)
 	}
-	server, err := newListenerServer(cfg, service, logger)
+	server, err := newListenerServer(cfg, authority, service, logger)
 	if err == nil {
 		server.listener.Close()
 		t.Fatal("a plain HTTP listener on every interface was accepted")
@@ -231,8 +245,10 @@ func TestListenerServerRefusesPlainHTTPOffLoopback(t *testing.T) {
 
 func TestListenerServerServesTLS13(t *testing.T) {
 	secretFile := writeSecret(t, testSecret, 0o600)
-	certFile, keyFile, pool := writeTLSFiles(t, 0o600)
-	args := append(listenerArgs(secretFile),
+	venue := newTestVenue(t)
+	certFile, keyFile := venue.writeServerFiles(t, 0o600)
+	pool := venue.pool()
+	args := append(listenerArgs(t, secretFile), "-venue-ca-cert-file", venue.caFile,
 		"-listener-tls-cert-file", certFile, "-listener-tls-key-file", keyFile)
 	server, logs := startListener(t, args)
 	baseURL := "https://" + server.addr()
@@ -274,8 +290,9 @@ func TestListenerServerServesTLS13(t *testing.T) {
 
 func TestListenerServerRefusesBadTLSFiles(t *testing.T) {
 	secretFile := writeSecret(t, testSecret, 0o600)
-	certFile, exposedKey, _ := writeTLSFiles(t, 0o644)
-	_, otherKey, _ := writeTLSFiles(t, 0o600)
+	venue := newTestVenue(t)
+	certFile, exposedKey := venue.writeServerFiles(t, 0o644)
+	_, otherKey := venue.writeServerFiles(t, 0o600)
 	missing := filepath.Join(t.TempDir(), "missing.pem")
 	cases := map[string][2]string{
 		"key readable by others":       {certFile, exposedKey},
@@ -287,17 +304,21 @@ func TestListenerServerRefusesBadTLSFiles(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for name, files := range cases {
 		t.Run(name, func(t *testing.T) {
-			args := append(listenerArgs(secretFile),
+			args := append(listenerArgs(t, secretFile), "-venue-ca-cert-file", venue.caFile,
 				"-listener-tls-cert-file", files[0], "-listener-tls-key-file", files[1])
 			cfg, err := parseConfig(args, io.Discard)
 			if err != nil {
 				t.Fatalf("parseConfig: %v", err)
 			}
-			service, err := newService(cfg, testSecret, logger)
+			authority, err := loadVenueAuthority(cfg)
+			if err != nil {
+				t.Fatalf("loadVenueAuthority: %v", err)
+			}
+			service, err := newService(cfg, testSecret, authority, logger)
 			if err != nil {
 				t.Fatalf("newService: %v", err)
 			}
-			server, err := newListenerServer(cfg, service, logger)
+			server, err := newListenerServer(cfg, authority, service, logger)
 			if err == nil {
 				server.listener.Close()
 				t.Fatal("newListenerServer accepted the TLS files")
@@ -308,7 +329,7 @@ func TestListenerServerRefusesBadTLSFiles(t *testing.T) {
 
 func TestListenerServerAppliesLimits(t *testing.T) {
 	secretFile := writeSecret(t, testSecret, 0o600)
-	server, _ := startListener(t, listenerArgs(secretFile))
+	server, _ := startListener(t, listenerArgs(t, secretFile))
 	if server.server.ReadHeaderTimeout != listenerHeaderTimeout ||
 		server.server.ReadTimeout != listenerRequestTimeout ||
 		server.server.WriteTimeout != listenerRequestTimeout ||
@@ -344,7 +365,7 @@ func TestRunServesListenerAPIUntilCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, listenerArgs(secretFile), logs) }()
+	go func() { done <- run(ctx, listenerArgs(t, secretFile), logs) }()
 	var addr string
 	deadline := time.Now().Add(5 * time.Second)
 	for addr == "" {
@@ -384,12 +405,10 @@ func TestRunRejectsBadListenerConfiguration(t *testing.T) {
 	}
 	defer occupied.Close()
 	cases := map[string][]string{
-		"address in use": append(validArgs(secretFile),
-			"-listener-addr", occupied.Addr().String(), "-livekit-public-url", testPublicLiveKitURL),
-		"plain public LiveKit URL": append(validArgs(secretFile),
-			"-listener-addr", "127.0.0.1:0", "-livekit-public-url", "ws://livekit.venue.test:7880"),
-		"plain HTTP on every interface": append(validArgs(secretFile),
-			"-listener-addr", "0.0.0.0:0", "-livekit-public-url", testPublicLiveKitURL),
+		"address in use": append(listenerArgs(t, secretFile), "-listener-addr", occupied.Addr().String()),
+		"plain public LiveKit URL": append(listenerArgs(t, secretFile),
+			"-livekit-public-url", "ws://livekit.venue.test:7880"),
+		"plain HTTP on every interface": append(listenerArgs(t, secretFile), "-listener-addr", "0.0.0.0:0"),
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {

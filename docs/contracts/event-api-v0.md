@@ -5,7 +5,7 @@ decisions below. The event service implements that text. Any change to a
 route, a field, a signed message, or an error code requires new approval
 (bootstrap section 5). Amendment A1, approved by the active human on
 2026-12-31, adds the venue certificate route and binds the signatures to
-the venue. No code implements amendment A1 yet.
+the venue. The event service implements it. No app uses it yet.
 
 ## Purpose
 
@@ -419,4 +419,4 @@ venue authority certificate.
   prefix. This change keeps it, because no deployed client exists.
 
 Amendment A3 of `docs/design/event-flow-v0.md` holds the matching change for
-flows 2 and 3. The admission core changes before the app uses the messages.
+flows 2 and 3.

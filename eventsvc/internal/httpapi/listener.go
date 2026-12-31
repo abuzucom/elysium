@@ -1,11 +1,13 @@
 // Package httpapi exposes the admission service over HTTP as approved in
-// docs/contracts/event-api-v0.md. The listener API holds the admission
-// request, the challenge, and the listener token. The staff API holds
+// docs/contracts/event-api-v0.md. The listener API holds the venue
+// certificate, the admission request, the challenge, and the listener
+// token. The staff API holds
 // event creation, approval, admission lookup, and revocation. A route
 // never appears on both.
 package httpapi
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,8 +23,13 @@ const (
 	routeAdmissionRequests = "/v0/events/{event_id}/admission-requests"
 	routeChallenges        = "/v0/events/{event_id}/challenges"
 	routeTokens            = "/v0/events/{event_id}/tokens"
+	routeVenueCA           = "/v0/venue-ca"
 	routeUnknown           = "/"
 )
+
+// MaxVenueCABytes bounds the DER encoding of the venue authority
+// certificate (event API contract, amendment A1).
+const MaxVenueCABytes = 4096
 
 // eventIDBytes is the random part of an event identifier. A guessed
 // identifier therefore finds no event.
@@ -52,7 +59,10 @@ type ListenerConfig struct {
 	// returns it as livekit_url. It uses the wss scheme. Plain ws works
 	// only on a loopback host.
 	LiveKitURL string
-	Logger     *slog.Logger
+	// VenueCA is the DER encoding of the venue authority certificate. A
+	// phone downloads it and checks its digest against the join link.
+	VenueCA []byte
+	Logger  *slog.Logger
 }
 
 func (cfg ListenerConfig) validate() error {
@@ -61,6 +71,9 @@ func (cfg ListenerConfig) validate() error {
 	}
 	if cfg.Logger == nil {
 		return errors.New("listener API: logger is required")
+	}
+	if len(cfg.VenueCA) == 0 || len(cfg.VenueCA) > MaxVenueCABytes {
+		return fmt.Errorf("listener API: venue authority certificate must hold 1 to %d bytes", MaxVenueCABytes)
 	}
 	return validateLiveKitURL(cfg.LiveKitURL)
 }
@@ -104,6 +117,7 @@ func isLoopbackHost(host string) bool {
 type listenerAPI struct {
 	service    ListenerService
 	liveKitURL string
+	venueCA    []byte
 	logger     *slog.Logger
 }
 
@@ -113,11 +127,12 @@ func NewListenerHandler(cfg ListenerConfig) (http.Handler, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	api := &listenerAPI{service: cfg.Service, liveKitURL: cfg.LiveKitURL, logger: cfg.Logger}
+	api := &listenerAPI{service: cfg.Service, liveKitURL: cfg.LiveKitURL, venueCA: bytes.Clone(cfg.VenueCA), logger: cfg.Logger}
 	mux := http.NewServeMux()
 	mux.Handle(routeAdmissionRequests, allowMethod(http.MethodPost, api.handleAdmissionRequest))
 	mux.Handle(routeChallenges, allowMethod(http.MethodPost, api.handleChallenge))
 	mux.Handle(routeTokens, allowMethod(http.MethodPost, api.handleToken))
+	mux.Handle(routeVenueCA, allowMethod(http.MethodGet, api.handleVenueCA))
 	mux.HandleFunc(routeUnknown, handleUnknownRoute)
 	return withAccessLog(cfg.Logger, mux), nil
 }
@@ -216,6 +231,16 @@ func refuseWith(logger *slog.Logger, w http.ResponseWriter, r *http.Request, ref
 		)
 	}
 	writeFailure(w, refusal)
+}
+
+type venueCABody struct {
+	Certificate binary `json:"certificate"`
+}
+
+// handleVenueCA returns the public authority certificate. It reads no
+// request data, because a phone calls it before it trusts the server.
+func (a *listenerAPI) handleVenueCA(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, venueCABody{Certificate: a.venueCA})
 }
 
 type admissionRequestBody struct {
