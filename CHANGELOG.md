@@ -7,10 +7,12 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.9.0] (2026-12-31)
+## [0.11.0] (2026-12-31)
 
 ### Added
 
+- Propose a guarded LiveKit entrance and a room check for revoked access.
+- Record the decisions on listening in the app.
 - Add the device key in the secure hardware of iOS and Android phones.
 - Approve the device key contract.
 - Add the join link reader and the event service client to the app.

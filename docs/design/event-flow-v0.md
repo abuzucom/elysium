@@ -9,7 +9,8 @@ limits. Its pull request merged on 2026-11-18. Amendment A2
 pull request merged on 2026-11-26. Both amendments are in effect.
 Amendment A3, approved by the active human on 2026-12-31, binds every
 device signature in flows 2 and 3 to the venue. The event service
-implements it.
+implements it. Amendment A4 at the end is a proposal and awaits approval.
+It corrects the token rules on revoked access.
 
 ## Purpose
 
@@ -155,3 +156,117 @@ without staff approval.
 | Staff sign-in | Passkeys where supported, with an Argon2id password fallback. All accounts stay local to the venue controller |
 | Retention | The organizer sets retention per event for invitation digests and admission records. Default 7 days after the event, maximum 30 days |
 | Admission requests | Open requests expire after 60 minutes. At most 10 requests per minute per source address |
+
+## Amendment A4 (proposal): enforcement of revoked access
+
+Status: Proposed on 2026-12-31. The active human chose the approach on that
+date. The text awaits approval. No code implements it yet.
+
+### Finding
+
+The token rules say that a revoked phone loses access after at most
+10 minutes. That is wrong. The LiveKit server v1.13.11 signs a new
+10-minute token for every participant. It sends one at the join and one
+every 5 minutes. LiveKit keeps no list of removed participants, and the
+event service removes a phone only once.
+
+A phone with a modified app can therefore join again with a renewed token.
+Each join brings the next token. Such a phone stays in the room without an
+end, also after the event. A test against a local server on 2026-12-31
+confirmed it. The removed client was back in the room within 10 ms.
+
+Only a phone that staff approved before can do this. The unmodified app
+stops after a removal.
+
+A repeated removal alone does not solve the problem. A client that returns
+within milliseconds would miss only short parts of the program.
+
+### Rule 1: guarded entrance
+
+Phones reach the LiveKit signaling only through the event service. This part
+of the event service is the entrance.
+
+- The entrance has a listener of its own, reachable from VLAN 10. It uses
+  TLS 1.3 with the certificate of the listener API. `livekit_url` in the
+  token response names it.
+- It forwards two routes to the LiveKit server: `GET /rtc` with its
+  WebSocket and `GET /rtc/validate`. It refuses every other route, such as
+  the room service API.
+- It reads the token from the `Authorization` header only. It refuses a
+  token in the query string.
+- It checks each request in this order: the token signature, the event in
+  the token, the device in the token, and the admission of that device. The
+  admission test is the one of the token route. LiveKit still checks the
+  expiry of the token.
+- It refuses a broken token with status 401 and a device without a valid
+  admission with status 403. A refused request never reaches LiveKit.
+- Without usable venue time, it refuses new connections, like the token
+  route. Open connections stay.
+- It limits open connections per device and in total. Both limits are
+  experimental values.
+- It never logs a token, a header, or a query string.
+
+The LiveKit signaling port accepts connections from the controller only. The
+gateway and the event service run there. The media ports stay reachable from
+VLAN 10. Media needs a session that only the signaling can open.
+
+The LiveKit setting `bind_addresses` with a loopback address does this. In a
+local test on 2026-12-31, it closed the signaling port only. The media ports
+still listened on the other addresses.
+
+### Rule 2: end of a session
+
+A revocation first blocks the entrance for the device. It then closes the
+open signaling connections of the device and removes the participant from
+the room. The order leaves no gap for a new connection.
+
+The end of an admission has the same effect at the next pass of the expiry
+sweep.
+
+### Rule 3: room check
+
+A connection can pass the entrance just before a revocation and reach the
+room just after the removal. The expiry sweep covers this case and any
+mistake in the entrance.
+
+- Each pass lists the participants of every event room in the sweep.
+- It removes every participant without a valid admission, except the
+  gateway with the identity `gateway`.
+- It checks the admission again right before each removal. A phone that
+  staff approved in the meantime stays.
+- An event stays in the sweep until 15 minutes after its end plus grace or
+  after the last removal, whichever is later. The time exceeds the lifetime
+  of a renewed token.
+- One pass keeps the existing bound on room service calls. The next pass
+  continues with the rest.
+
+### Corrected token rules
+
+- A revocation ends access within seconds. A renewed token gives no access,
+  because the entrance checks the admission at every connection.
+- When the removal fails, the session can last until the next successful
+  pass of the sweep.
+- A leaked token stays usable while the admission of its device is valid.
+  LiveKit keeps one session per device, so the leaked token displaces the
+  phone. The former limit of 10 minutes never held.
+
+### Effects
+
+- The app needs no change in its protocol. Only the address in
+  `livekit_url` differs.
+- An unavailable event service blocks new connections. Running sessions
+  lose their signaling, and the app connects again later. Today such an
+  outage only blocks new tokens.
+- The Go standard library provides the forwarding. No new dependency is
+  necessary.
+
+### Not verified
+
+- How long audio continues after the loss of the signaling connection.
+
+### Alternatives
+
+- Webhooks: LiveKit can report each join. A removal within milliseconds
+  still leaves a race, and lost reports need the room check anyway.
+- A room check alone: it leaves the gap that the finding describes.
+- A changed LiveKit server: it would add a patch to maintain.
