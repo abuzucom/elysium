@@ -1,0 +1,160 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:listener/join/join_controller.dart';
+import 'package:listener/join/join_exceptions.dart';
+import 'package:listener/join/join_screen.dart';
+
+import 'join_controller_test.dart' show FakeVenue, testLink;
+
+void main() {
+  late FakeVenue venue;
+  late JoinController controller;
+
+  Future<void> show(WidgetTester tester) async {
+    venue = FakeVenue();
+    final start = tester.binding.clock.now();
+    controller = JoinController(connect: venue.connect, now: () => tester.binding.clock.now().difference(start));
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(home: JoinScreen(controller: controller)));
+  }
+
+  Future<void> tap(WidgetTester tester, String label) async {
+    await tester.tap(find.text(label));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> paste(WidgetTester tester, String link) async {
+    await tester.enterText(find.byType(TextField), link);
+    await tap(tester, 'Continue');
+  }
+
+  testWidgets('leads from a pasted link to the admission', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    expect(find.text('events.venue.test:8443'), findsOneWidget);
+    expect(venue.connects, 0);
+
+    await tap(tester, 'Connect');
+    expect(find.text('012 345'), findsOneWidget);
+
+    venue.challenge = Uint8List(32);
+    await tap(tester, 'Check now');
+    expect(find.text('Staff approved this phone'), findsOneWidget);
+    expect(find.textContaining('secret'), findsNothing);
+  });
+
+  testWidgets('cancel at the address connects nowhere', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    await tap(tester, 'Cancel');
+
+    expect(find.byType(TextField), findsOneWidget);
+    expect(venue.connects, 0);
+  });
+
+  testWidgets('cancel works while connecting and while waiting', (tester) async {
+    await show(tester);
+    venue.hold = Completer();
+    await paste(tester, testLink);
+    await tap(tester, 'Connect');
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tap(tester, 'Cancel');
+    expect(find.byType(TextField), findsOneWidget);
+
+    venue.hold!.complete();
+    venue.hold = null;
+    await paste(tester, testLink);
+    await tap(tester, 'Connect');
+    await tap(tester, 'Cancel');
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('disables the check button while no check is left', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    await tap(tester, 'Connect');
+    for (var i = 0; i < 5; i++) {
+      await tap(tester, 'Check now');
+    }
+
+    final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Check now'));
+    expect(button.onPressed, isNull);
+    controller.cancel();
+  });
+
+  testWidgets('reads the code digit by digit to a screen reader', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    await tap(tester, 'Connect');
+
+    expect(find.bySemanticsLabel('0 1 2 3 4 5'), findsOneWidget);
+    controller.cancel();
+  });
+
+  testWidgets('shows a temporary problem next to the code', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    await tap(tester, 'Connect');
+    venue.challenge = const VenueUnreachableException();
+    await tap(tester, 'Check now');
+
+    expect(find.text('012 345'), findsOneWidget);
+    expect(find.text(problemText(JoinProblem.unreachable)), findsOneWidget);
+    controller.cancel();
+  });
+
+  testWidgets('offers a new attempt after a problem with the venue', (tester) async {
+    await show(tester);
+    venue.connection = const VenueCertificateException();
+    await paste(tester, testLink);
+    await tap(tester, 'Connect');
+    expect(find.text(problemText(JoinProblem.certificate)), findsOneWidget);
+
+    await tap(tester, 'Try again');
+    expect(find.text('events.venue.test:8443'), findsOneWidget);
+  });
+
+  testWidgets('offers no new attempt after a broken link', (tester) async {
+    await show(tester);
+    await paste(tester, 'https://example.test');
+
+    expect(find.text(problemText(JoinProblem.brokenLink)), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+  });
+
+  testWidgets('fits a small phone with large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await show(tester);
+    controller.open(testLink);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    unawaited(controller.confirm());
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('012 345'), findsOneWidget);
+    controller.cancel();
+  });
+
+  test('names the possible wrong date for a refused certificate', () {
+    expect(problemText(JoinProblem.certificate), contains('date'));
+  });
+
+  test('tells every problem apart', () {
+    expect({for (final problem in JoinProblem.values) problemText(problem)}, hasLength(JoinProblem.values.length));
+  });
+
+  test('distinguishes a forged venue from a network fault', () {
+    expect(problemText(JoinProblem.wrongVenue), isNot(contains('network')));
+  });
+}

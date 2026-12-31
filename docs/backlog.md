@@ -584,6 +584,26 @@ These Gate 0 findings remain unverified.
   on 2026-12-31. `openssl` stood in for the phone key. CI does not repeat
   that run.
 
+## Join screens (experimental configuration and findings)
+
+- The app does not store the venue certificate. Each join downloads it
+  again. Trust rule 6 of the join link contract stays open until the app
+  keeps a joined event across restarts.
+- The join flow measures time with a Dart `Stopwatch`. That clock can stand
+  still while the phone sleeps. The app may then show a code after the
+  request expired. The event service still decides with its own clock.
+- A rate limit without a usable `Retry-After` pauses the checks for
+  60 seconds, the length of every rate window of the event service.
+- A phone that already has access sends a new admission request when it
+  opens the link again. The first check then succeeds without staff.
+- A new join link replaces the current step without a question.
+- The Android activity keeps the launch mode `singleTop`. Whether a camera
+  app opens a second copy of the app needs a check on a real phone.
+- iOS asks for access to the local network at the first connection. A
+  refusal looks like an unreachable venue. The message names the setting.
+- The join flow with these screens passed against the real event service in
+  a local run on 2026-12-31. `openssl` stood in for the phone key.
+
 ## Device key on phones (experimental configuration and findings)
 
 - CI builds the Kotlin code and never runs it. An iPhone and an Android

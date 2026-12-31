@@ -1,47 +1,81 @@
 import 'package:flutter/material.dart';
 
+import 'join/event_client.dart';
+import 'join/join_controller.dart';
+import 'join/join_screen.dart';
+import 'join/join_service.dart';
+import 'native/native_device_key.dart';
+
+const _linkScheme = 'elysium';
+
 /// Entry point of the Elysium listener app.
 ///
 /// This shell holds the UI only. Audio never flows through Dart (D-013).
 /// Native code owns WebRTC and rendering.
-void main() => runApp(const ListenerApp());
+void main() => runApp(ListenerApp(connect: (link) => EventClient.connect(link, const NativeDeviceKey())));
 
 /// Root widget of the listener app.
-class ListenerApp extends StatelessWidget {
-  const ListenerApp({super.key});
+class ListenerApp extends StatefulWidget {
+  const ListenerApp({required this.connect, this.now, super.key});
+
+  final JoinConnector connect;
+
+  /// The monotonic clock of the join flow. Null selects the system one.
+  final Duration Function()? now;
+
+  @override
+  State<ListenerApp> createState() => _ListenerAppState();
+}
+
+/// Passes app links and the visibility of the app to the join flow.
+class _ListenerAppState extends State<ListenerApp> with WidgetsBindingObserver {
+  late final JoinController _controller = JoinController(connect: widget.connect, now: widget.now);
+
+  @override
+  void initState() {
+    super.initState();
+    // This observer registers before the one of MaterialApp. A link
+    // therefore never reaches the navigator as an unknown route.
+    WidgetsBinding.instance.addObserver(this);
+    _openLink(Uri.tryParse(WidgetsBinding.instance.platformDispatcher.defaultRouteName));
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async {
+    _openLink(routeInformation.uri);
+    // The app has one screen and no other route.
+    return true;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _controller.setVisible(state == AppLifecycleState.resumed || state == AppLifecycleState.inactive);
+  }
+
+  void _openLink(Uri? uri) {
+    if (uri != null && uri.isScheme(_linkScheme)) {
+      _controller.open(uri.toString());
+    }
+  }
+
+  Route<void> _newHomeRoute() => MaterialPageRoute(builder: (_) => JoinScreen(controller: _controller));
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Elysium',
       theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      home: const HomeScreen(),
-    );
-  }
-}
-
-/// Home screen before the listener joins an event.
-///
-/// Joining stays disabled until the approved Gate 5 admission and session
-/// flow exists (docs/design/event-flow-v0.md).
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Elysium')),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Not joined to an event', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 16),
-            const FilledButton(onPressed: null, child: Text('Join event')),
-          ],
-        ),
-      ),
+      // A link that starts the app arrives as the initial route. The home
+      // property would make the navigator look that route up.
+      onGenerateInitialRoutes: (_) => [_newHomeRoute()],
+      onGenerateRoute: (_) => _newHomeRoute(),
     );
   }
 }
