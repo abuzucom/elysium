@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:listener/join/event_client.dart';
@@ -12,7 +11,8 @@ import 'package:listener/join/venue_authority.dart';
 
 import 'test_venue.dart';
 
-final _deviceId = sha256.convert(RecordingKey.key).toString();
+// SHA-256 of the bytes 0 to 90, computed outside of Dart.
+const _deviceId = '58d29459b2130a2e151252d408b95e6dac424c564062eb911cc76440cb926ca0';
 final _challenge = Uint8List.fromList(List.generate(32, (i) => i + 1));
 
 Map<String, Object?> _tokenAnswer([Map<String, Object?> changes = const {}]) => {
@@ -146,17 +146,16 @@ void main() {
     }
   });
 
-  test('refuses a challenge of another size', () async {
-    final server = await serve(
-      venue,
-      (request, _) => answerJson(request, 200, {
-        'challenge': encodeBinary([1, 2, 3]),
-        'expires_in_s': 60,
-      }),
-    );
+  for (final challenge in [encodeBinary(List.filled(31, 1)), encodeBinary(List.filled(33, 1)), 'not base64url']) {
+    test('refuses the broken challenge $challenge', () async {
+      final server = await serve(
+        venue,
+        (request, _) => answerJson(request, 200, {'challenge': challenge, 'expires_in_s': 60}),
+      );
 
-    expect(connect(server).requestChallenge(), throwsType<UnexpectedResponseException>());
-  });
+      await expectLater(connect(server).requestChallenge(), throwsType<UnexpectedResponseException>());
+    });
+  }
 
   test('names every listener error of the contract', () async {
     const codes = {

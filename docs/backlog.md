@@ -584,6 +584,16 @@ These Gate 0 findings remain unverified.
   on 2026-12-31. `openssl` stood in for the phone key. CI does not repeat
   that run.
 
+## Device key on phones (experimental configuration and findings)
+
+- CI builds the Kotlin code and never runs it. An iPhone and an Android
+  phone need a manual test: first use, restart, locked screen, and removal
+  of the app.
+- The simulator tests cover the Swift code without a real Secure Enclave.
+- Android reads the security level at every use. A process that ends
+  between creation and check therefore leaves no software key in use.
+- Android reports no status number with the code `failed`.
+
 ## Calendar and scheduling
 
 - Event scheduling gap and overlap rules for recurring local-time

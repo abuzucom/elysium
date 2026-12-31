@@ -1,7 +1,7 @@
 # Device key contract, version 0
 
-Status: Approved v0 by the active human on 2026-12-31. No code implements
-it yet. Any change to the channel, a method, an error code, or a key rule
+Status: Approved v0 by the active human on 2026-12-31. The app implements
+it on both platforms. No test on real hardware ran yet. Any change to the channel, a method, an error code, or a key rule
 requires new approval (bootstrap section 5).
 
 ## Purpose

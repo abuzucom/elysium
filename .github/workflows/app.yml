@@ -96,3 +96,21 @@ jobs:
         # CocoaPods. flutter_webrtc pins the WebRTC xcframework by version
         # and SHA-256 checksum in its Package.swift.
         run: flutter build ios --simulator --debug --no-codesign
+      - name: Run native tests on the iOS simulator
+        # The keychain needs the local signature that xcodebuild applies by
+        # default. The build step above writes the generated Flutter files.
+        working-directory: app/ios
+        run: |
+          udid="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          for runtime, entries in devices.items():
+              if "iOS" in runtime:
+                  for device in entries:
+                      if device["name"].startswith("iPhone"):
+                          print(device["udid"])
+                          sys.exit(0)
+          sys.exit("no available iPhone simulator")
+          ')"
+          xcodebuild test -workspace Runner.xcworkspace -scheme Runner \
+            -destination "platform=iOS Simulator,id=$udid"
