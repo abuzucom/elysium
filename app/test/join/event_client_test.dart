@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -52,7 +51,6 @@ void main() {
       link: server.link(venue.digest, host: host),
       authority: VenueAuthority.fromCertificate(venue.authorityDer),
       key: key,
-      random: Random(1),
       timeout: timeout ?? const Duration(seconds: 5),
     );
   }
@@ -219,7 +217,8 @@ void main() {
       null: null,
       '-5': null,
       'soon': null,
-      '99999999': null,
+      '99999': Duration(seconds: 99999),
+      '100000': null,
     };
     for (final MapEntry(key: sent, value: expected) in cases.entries) {
       header = sent;
@@ -243,6 +242,42 @@ void main() {
 
       await expectLater(connect(server).requestAdmission(), throwsType<UnexpectedResponseException>());
     }
+  });
+
+  test('follows no redirect with a signed request', () async {
+    final target = await serve(venue, (request, _) => answerJson(request, 200, {}));
+    final server = await serve(venue, (request, _) {
+      request.response.headers.set(HttpHeaders.locationHeader, 'https://127.0.0.1:${target.port}/');
+      answerJson(request, 307, {});
+    });
+
+    await expectLater(connect(server).requestAdmission(), throwsType<UnexpectedResponseException>());
+
+    expect(target.seen, isEmpty);
+  });
+
+  final brokenAnswers = <String, TestHandler>{
+    'an empty error': (request, _) => request.response.statusCode = 500,
+    'a list': (request, _) => answerJson(request, 200, ['token']),
+    'an oversized answer': (request, _) {
+      answerJson(request, 200, _tokenAnswer());
+      request.response.write(' ' * 17000);
+    },
+  };
+  for (final MapEntry(key: name, value: handler) in brokenAnswers.entries) {
+    test('refuses $name to a signed call', () async {
+      final server = await serve(venue, handler);
+
+      expect(connect(server).requestToken(_challenge), throwsType<UnexpectedResponseException>());
+    });
+  }
+
+  test('reports a closed port as unreachable', () async {
+    final server = await serve(venue, (_, _) {});
+    final client = connect(server);
+    await server.stop();
+
+    expect(client.requestAdmission(), throwsType<VenueUnreachableException>());
   });
 
   test('sends nothing to a server of another authority', () async {

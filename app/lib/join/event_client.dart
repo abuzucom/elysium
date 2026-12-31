@@ -106,13 +106,7 @@ class ListenerToken {
 /// real venue.
 class EventClient {
   /// Throws [ArgumentError] when [authority] is not the one [link] names.
-  EventClient({
-    required this.link,
-    required this.authority,
-    required this.key,
-    Random? random,
-    this.timeout = _requestTimeout,
-  }) : _random = random ?? Random.secure() {
+  EventClient({required this.link, required this.authority, required this.key, this.timeout = _requestTimeout}) {
     if (!authority.matches(link)) {
       throw ArgumentError('the join link names another venue authority');
     }
@@ -122,7 +116,7 @@ class EventClient {
   final VenueAuthority authority;
   final DeviceKey key;
   final Duration timeout;
-  final Random _random;
+  final Random _random = Random.secure();
 
   /// Opens an admission request or returns the open one of this device.
   Future<AdmissionReceipt> requestAdmission() async {

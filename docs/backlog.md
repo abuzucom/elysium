@@ -574,8 +574,8 @@ These Gate 0 findings remain unverified.
   own. That costs one handshake per approval check.
 - A call ends after 15 seconds, the certificate download after 5 seconds.
   An answer holds at most 16384 bytes.
-- The client refuses a duration above one day and a `Retry-After` above
-  99999 seconds.
+- The client refuses a duration above one day. It ignores a `Retry-After`
+  above 99999 seconds.
 - Any TLS failure of a later connection counts as a certificate failure.
   The app cannot tell a wrong phone date from a wrong server certificate.
 - No test proves that the client ignores the trust store of the phone.
