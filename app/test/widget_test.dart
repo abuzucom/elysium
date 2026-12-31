@@ -49,6 +49,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('leads from an app link to the admission', (tester) async {
+    venue.challenge = Uint8List(32);
+    await tester.pumpWidget(ListenerApp(connect: venue.connect));
+    await pushLink(tester, testLink);
+    for (final label in ['Connect', 'Check now']) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    expect(find.text('Staff approved this phone'), findsOneWidget);
+    expect((venue.connects, venue.admissions, venue.challenges, venue.tokens), (1, 1, 1, 1));
+  });
+
   testWidgets('ignores a route that is no join link', (tester) async {
     await tester.pumpWidget(ListenerApp(connect: venue.connect));
     await pushLink(tester, '/settings');

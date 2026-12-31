@@ -167,7 +167,12 @@ void main() {
       final inWindow = checks.where((time) => time >= first && time - first < const Duration(seconds: 60));
       expect(inWindow.length, lessThanOrEqualTo(5));
     }
-    expect(checks.length, greaterThanOrEqualTo(20));
+    // The limit also leaves no allowed check unused.
+    expect(checks, [
+      for (var minute = 0; minute < 5; minute++)
+        for (var second = 0; second < 5; second++) Duration(minutes: minute, seconds: second),
+      const Duration(minutes: 5),
+    ]);
   });
 
   flow('disables the button while no check is left and enables it again', (tester) async {
