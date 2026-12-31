@@ -12,7 +12,6 @@ import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
-import java.security.ProviderException
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
@@ -111,8 +110,10 @@ class DeviceKeyStore(private val context: Context) {
             return action(KeyStore.getInstance(PROVIDER).apply { load(null) })
         } catch (error: GeneralSecurityException) {
             throw DeviceKeyException(DeviceKeyError.FAILED, error)
-        } catch (error: ProviderException) {
-            // The keystore reports failures of its service this way.
+        } catch (error: RuntimeException) {
+            // The keystore reports failures of its service with several
+            // unchecked types. An uncaught one would end the app, and Dart
+            // would wait for an answer that never comes.
             throw DeviceKeyException(DeviceKeyError.FAILED, error)
         } catch (error: IOException) {
             throw DeviceKeyException(DeviceKeyError.FAILED, error)

@@ -589,7 +589,8 @@ These Gate 0 findings remain unverified.
 - CI builds the Kotlin code and never runs it. An iPhone and an Android
   phone need a manual test: first use, restart, locked screen, and removal
   of the app.
-- The simulator tests cover the Swift code without a real Secure Enclave.
+- The simulator tests cover the Swift code. The simulator of Xcode 26.5
+  emulates the Secure Enclave.
 - Android reads the security level at every use. A process that ends
   between creation and check therefore leaves no software key in use.
 - Android reports no status number with the code `failed`.

@@ -89,6 +89,11 @@ final class DeviceKeyTests: XCTestCase {
     return answer
   }
 
+  func testNamesFollowContract() {
+    XCTAssertEqual(DeviceKeyBridge.methodChannelName, "com.abuzucom.listener/device_key")
+    XCTAssertEqual(DeviceKeyStore.defaultTag, "com.abuzucom.listener.device-key.v0")
+  }
+
   func testBridgeAnswersBothMethods() throws {
     let publicKey = try XCTUnwrap(call("getPublicKey") as? FlutterStandardTypedData).data
 
@@ -106,7 +111,10 @@ final class DeviceKeyTests: XCTestCase {
       (FlutterStandardTypedData(bytes: Data(count: 1024)), "no_key"),
     ]
     for (arguments, code) in cases {
-      XCTAssertEqual((call("sign", arguments) as? FlutterError)?.code, code)
+      let error = call("sign", arguments) as? FlutterError
+      XCTAssertEqual(error?.code, code)
+      XCTAssertNil(error?.message)
+      XCTAssertNil(error?.details)
     }
     XCTAssertTrue(call("deleteKey") as AnyObject === FlutterMethodNotImplemented)
   }
