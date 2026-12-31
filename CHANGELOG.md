@@ -7,6 +7,12 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
+## [0.3.0] (2026-12-31)
+
+### Changed
+
+- Pin the label review workflow with its own fork check.
+
 ## [0.2.0] (2026-12-30)
 
 ### Added
