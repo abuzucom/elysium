@@ -7,9 +7,10 @@ any change to the form, a field, or an app rule requires new approval
 ## Purpose
 
 A listener phone needs three facts before it can ask for admission: the
-event, the address of the event service, and the certificate authority to
-trust. The venue shows them as a QR code. This contract defines the link
-in that code and the rules for the app that reads it.
+event, the address of the listener API, and the certificate authority to
+trust. The event service serves the listener API at that address. The
+venue shows the three facts as a QR code. This contract defines the link in
+that code and the rules for the app that reads it.
 
 The link grants nothing. Staff approval still decides every admission
 (flow 2 of `docs/design/event-flow-v0.md`).
@@ -35,13 +36,18 @@ elysium://join?v=0&e=<event>&a=<address>&f=<fingerprint>
 
 ## Reading rules
 
-The app refuses a link in each of these cases. It shows one message for a
-broken link and another one for an unknown version.
+The app reads a link in this order. The first failed step decides the
+message.
 
-- The scheme is not `elysium`, or the action is not `join`.
-- A field is missing, appears twice, or has another form.
-- The link holds an unknown field, a user name, a path, or a fragment.
-- `v` is a number other than 0. The message asks for an app update.
+1. The scheme is `elysium`, and the action is `join`. Any other link is
+   broken.
+2. `v` appears once and holds a decimal number. Any other form is broken.
+3. `v` is 0. For any other number, the message asks for an app update. The
+   app does not judge the other fields.
+4. `e`, `a`, and `f` each appear once in the form of the table. Any other
+   form is broken.
+5. The link holds no other field, user name, path, or fragment. Any extra
+   part is broken.
 
 The app treats the link as untrusted input. It shows the address and asks
 the listener before it connects. It never logs the link.
@@ -50,21 +56,26 @@ the listener before it connects. It never logs the link.
 
 1. The app opens a TLS connection to `a` without a certificate check. It
    uses that connection for one call only: the venue certificate route of
-   the event API contract (proposed amendment A1).
+   the event API contract (proposed amendment A1). No other connection skips
+   the check. The app uses a separate TLS client for this call.
 2. That call carries no device key, no signature, and no event identifier.
 3. The app reads at most 8192 bytes of the response within 5 seconds.
 4. The app computes the SHA-256 digest of the received certificate. A
    digest other than `f` ends the attempt. The app offers no way around
    the check.
 5. The app closes the connection. Every later connection trusts only that
-   certificate. The rule covers the event service and LiveKit. The trust
-   store of the phone plays no part.
+   certificate. The rule covers the listener API and LiveKit. The app
+   learns the LiveKit address from the token response. The trust store of
+   the phone plays no part.
 6. The app keeps the certificate together with the event. A later start
    skips the download when the digest still matches the link.
 
-The certificate dates get their check against the phone clock, because the
-TLS library of the app offers no other clock. A phone with a wrong date
-cannot connect. The app names the wrong date as a possible cause. Token
+The first connection checks nothing, not even dates. Every later connection
+checks the server certificate in full, including the host name. That check
+compares the certificate
+dates with the phone clock, because the TLS library of the app offers no
+other clock. A phone with a wrong date therefore passes the download and
+fails at the next connection. The app names the wrong date as a possible cause. Token
 expiry and admission still use venue time only.
 
 ## Waiting for approval
@@ -89,23 +100,29 @@ design gives each phone its own address.
 - The link is public. Anyone who sees it can send an admission request.
 - The printed code decides which server the app trusts. Staff must control
   the place where it hangs.
-- Another app on the phone can register the scheme `elysium`. It would
-  learn the link. The link holds no secret.
+- Another app on the phone can register the scheme `elysium`. It learns the
+  link and can imitate the listener app. It can also ask for admission with
+  a key of its own. Staff would then approve that app. Verified web links
+  would prevent this, but they need a public web domain. Version 0 accepts
+  the risk.
 - A new venue authority certificate needs a new QR code.
 
-## Open question for approval: relay through a forged code
+## Relay through a forged code
 
-The three signed messages name the event, but not the server. An attacker
-can hang up a code with the real event identifier, another address, and
-another fingerprint. A phone that scans it talks to the server of the
-attacker. That server can pass every message on to the real event service.
-After staff approve the phone, the attacker receives a listener token for
-it.
+An attacker can hang up a code with the real event identifier, another
+address, and another fingerprint. A phone that scans it talks to the server
+of the attacker. That server could pass every message on to the real event
+service and receive a listener token after staff approve the phone.
 
-| Option | Effect |
-| --- | --- |
-| Bind the authority into the signatures (recommended) | Each signed message gains the digest of the venue authority certificate that the app trusts. The real event service refuses a signature made for another authority. The labels move to `v1`, and the event service changes with them. No deployed client exists |
-| Accept the risk for the proof of concept | No change. Staff control of the printed code is the only protection |
+Each signed message therefore names the certificate authority that the app
+trusts (event API contract, proposed amendment A1). The app signs the digest
+that it checked against `f`. The real event service refuses a signature made
+for another authority. A forged code with the real fingerprint fails
+earlier, because the attacker holds no certificate from that authority.
+
+A forged code can still lead a phone to a false stream. Staff control of the
+printed code covers that case. The active human chose this binding on
+2026-12-31.
 
 ## Not verified
 

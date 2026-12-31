@@ -348,16 +348,19 @@ JSON.
 - Each signed message label carries a version of its own. A label
   change is an incompatible change.
 
-## Proposed amendment A1: venue certificate route
+## Proposed amendment A1: venue certificate route and bound signatures
 
 Status: Draft for approval.
 
 The join link (`docs/contracts/join-link-v0.md`) carries the fingerprint of
 the venue authority certificate. The app needs a place to download that
-certificate. This amendment adds one route to the listener API and changes
-no existing route, field, or error code. It also replaces one resolved
+certificate. A phone must also sign for one venue only. This amendment adds
+one route to the listener API and changes the three signed messages. No
+JSON field and no error code changes. It also replaces one resolved
 decision: the app no longer pins the public key of the authority. It
 checks the digest of the whole certificate.
+
+### Venue certificate route
 
 `GET /v0/venue-ca`
 
@@ -373,15 +376,41 @@ Rules for the event service:
 
 - A new flag, proposed as `-venue-ca-cert-file`, names a PEM file with
   exactly one certificate authority certificate.
-- The listener API over TLS requires the flag. The process refuses to
-  start without it.
-- The process refuses to start when its own listener certificate does not
-  verify against that authority. A wrong file would otherwise lock out
-  every phone.
-- Over plain HTTP on a loopback address, the flag is optional. Without it,
-  the route answers `not_found`.
-- The process logs the fingerprint at startup in the form of the join
-  link. Staff tools can build the QR code from it.
+- The listener API always requires the flag, also over plain HTTP on a
+  loopback address. The process refuses to start without it.
+- With TLS, the process refuses to start when its own listener certificate
+  does not verify against that authority. A wrong file would otherwise lock
+  out every phone.
+- The process logs the fingerprint alone at startup, in the base64url form
+  of the link field `f`. Staff tools combine it with the event identifier
+  and the listener API address to build the join link.
 
 The route reads no request data and does no cryptographic work per call.
-It therefore needs no rate limit of its own.
+It has no rate limit of its own. A flood of calls still uses connections of
+the listener API, like a flood of calls to any other route. The timeouts of
+the listener API bound each call.
+
+### Bound signatures
+
+The signed messages of version 0 name the event, but not the venue. A server
+between phone and event service could pass them on and receive a listener
+token (`docs/contracts/join-link-v0.md`). Each message gains the authority
+digest: the 32 raw bytes of the SHA-256 digest of the DER encoding of the
+venue authority certificate.
+
+| Purpose | Label | Fields in order |
+| --- | --- | --- |
+| Admission request | `elysium/admission-request/v1` | event identifier, authority digest, public key |
+| Challenge request | `elysium/challenge-request/v1` | event identifier, authority digest, public key, nonce |
+| Challenge answer | `elysium/session-challenge/v1` | event identifier, authority digest, challenge |
+
+- The app signs the digest of the certificate that it trusts.
+- The event service builds each message with the digest of its own
+  `-venue-ca-cert-file`. It never reads the digest from a request.
+- A signature for another authority or with a `v0` label fails as
+  `bad_signature`. The service accepts no `v0` label.
+- The path prefix stays `/v0`. An incompatible change normally needs a new
+  prefix. This change keeps it, because no deployed client exists.
+
+After approval, `docs/design/event-flow-v0.md` gains a matching amendment for
+flows 2 and 3. The admission core changes before the app uses the messages.

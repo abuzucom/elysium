@@ -11,7 +11,7 @@ that entry.
 
 ### Added
 
-- Draft the join link contract and a venue certificate route for approval.
+- Draft the join link contract and event API amendment A1 for approval.
 
 ### Changed
 
