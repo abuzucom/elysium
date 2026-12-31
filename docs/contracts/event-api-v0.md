@@ -3,7 +3,8 @@
 Status: Approved v0 by the active human on 2026-12-24 with the resolved
 decisions below. No code implements it yet. Any change to a route, a
 field, a signed message, or an error code requires new approval
-(bootstrap section 5).
+(bootstrap section 5). The last section proposes amendment A1. It has no
+effect before approval.
 
 ## Purpose
 
@@ -346,3 +347,41 @@ JSON.
   compatible. Everything else moves to a new path prefix.
 - Each signed message label carries a version of its own. A label
   change is an incompatible change.
+
+## Proposed amendment A1: venue certificate route
+
+Status: Draft for approval.
+
+The join link (`docs/contracts/join-link-v0.md`) carries the fingerprint of
+the venue authority certificate. The app needs a place to download that
+certificate. This amendment adds one route to the listener API and changes
+no existing route, field, or error code. It also replaces one resolved
+decision: the app no longer pins the public key of the authority. It
+checks the digest of the whole certificate.
+
+`GET /v0/venue-ca`
+
+The request has no body and no query string.
+
+| Response field | Type | Meaning |
+| --- | --- | --- |
+| `certificate` | base64url | DER encoding of the venue authority certificate, at most 4096 bytes |
+
+Status 200. The certificate is public. The route needs no signature.
+
+Rules for the event service:
+
+- A new flag, proposed as `-venue-ca-cert-file`, names a PEM file with
+  exactly one certificate authority certificate.
+- The listener API over TLS requires the flag. The process refuses to
+  start without it.
+- The process refuses to start when its own listener certificate does not
+  verify against that authority. A wrong file would otherwise lock out
+  every phone.
+- Over plain HTTP on a loopback address, the flag is optional. Without it,
+  the route answers `not_found`.
+- The process logs the fingerprint at startup in the form of the join
+  link. Staff tools can build the QR code from it.
+
+The route reads no request data and does no cryptographic work per call.
+It therefore needs no rate limit of its own.

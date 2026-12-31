@@ -7,7 +7,11 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.4.0] (2026-12-31)
+## [0.5.0] (2026-12-31)
+
+### Added
+
+- Draft the join link contract and a venue certificate route for approval.
 
 ### Changed
 
