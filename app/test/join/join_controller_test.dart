@@ -34,6 +34,7 @@ class FakeVenue implements JoinService {
   int admissions = 0;
   int challenges = 0;
   int tokens = 0;
+  final List<Uint8List> answered = [];
 
   /// Reads the clock at each check.
   Duration Function() now = () => Duration.zero;
@@ -63,6 +64,7 @@ class FakeVenue implements JoinService {
   @override
   Future<ListenerToken> requestToken(Uint8List challenge) async {
     tokens++;
+    answered.add(challenge);
     return _answer(token);
   }
 
@@ -134,10 +136,12 @@ void main() {
 
   flow('becomes admitted once staff approve', (tester) async {
     await startWaiting(tester);
-    venue.challenge = Uint8List(32);
+    final challenge = Uint8List.fromList(List.generate(32, (i) => i));
+    venue.challenge = challenge;
     await tester.pump(const Duration(seconds: 15));
 
     expect(controller.state, isA<JoinAdmitted>().having((s) => s.token.token, 'token', 'secret'));
+    expect(venue.answered, [challenge]);
     await tester.pump(const Duration(minutes: 5));
     expect((venue.challenges, venue.tokens), (1, 1));
   });
@@ -185,6 +189,76 @@ void main() {
 
     await tester.pump(const Duration(seconds: 61));
     expect((controller.state as JoinWaiting).canCheck, isTrue);
+  });
+
+  flow('a new attempt keeps the check limit', (tester) async {
+    await startWaiting(tester);
+    for (var i = 0; i < 5; i++) {
+      unawaited(controller.checkNow());
+      await tester.pump();
+    }
+    controller.cancel();
+    final state = await startWaiting(tester);
+
+    expect(state.canCheck, isFalse);
+    unawaited(controller.checkNow());
+    await tester.pump(const Duration(seconds: 59));
+    expect(venue.challenges, 5);
+    await tester.pump(const Duration(seconds: 1));
+    expect(venue.challenges, 6);
+  });
+
+  flow('a new attempt keeps the pause of a rate limit', (tester) async {
+    await startWaiting(tester);
+    venue.challenge = const EventApiException(EventError.challengeFailures, Duration(seconds: 90));
+    unawaited(controller.checkNow());
+    await tester.pump();
+    controller.cancel();
+    final state = await startWaiting(tester);
+
+    expect(state.canCheck, isFalse);
+    await tester.pump(const Duration(seconds: 89));
+    expect(venue.challenges, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(venue.challenges, 2);
+  });
+
+  flow('the pause of one venue stops no other venue', (tester) async {
+    await startWaiting(tester);
+    venue.challenge = const EventApiException(EventError.challengeFailures, Duration(hours: 20));
+    unawaited(controller.checkNow());
+    await tester.pump();
+    controller.open(testLink.replaceFirst('events.', 'other.'));
+    unawaited(controller.confirm());
+    await tester.pump();
+
+    expect((controller.state as JoinWaiting).canCheck, isTrue);
+  });
+
+  flow('a pause outlasts a used-up check limit', (tester) async {
+    await startWaiting(tester);
+    for (var i = 0; i < 5; i++) {
+      if (i == 4) {
+        venue.challenge = const EventApiException(EventError.challengeFailures, Duration(seconds: 90));
+      }
+      unawaited(controller.checkNow());
+      await tester.pump();
+    }
+    await tester.pump(const Duration(seconds: 89));
+    expect(venue.challenges, 5);
+    await tester.pump(const Duration(seconds: 1));
+    expect(venue.challenges, 6);
+  });
+
+  flow('a second confirmation sends nothing', (tester) async {
+    controller.open(testLink);
+    unawaited(controller.confirm());
+    unawaited(controller.confirm());
+    await tester.pump();
+    unawaited(controller.confirm());
+    await tester.pump();
+
+    expect((venue.connects, venue.admissions), (1, 1));
   });
 
   flow('runs one check at a time', (tester) async {

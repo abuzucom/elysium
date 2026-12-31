@@ -94,6 +94,10 @@ class JoinController extends ChangeNotifier {
   final JoinConnector _connect;
   final Duration Function() _now;
 
+  /// One limit per venue address. It outlasts every flow, so a new attempt
+  /// brings no extra checks. The listener confirmed each address.
+  final Map<String, _CheckLimit> _limits = {};
+
   JoinState _state = const JoinIdle();
   JoinState get state => _state;
 
@@ -136,6 +140,7 @@ class JoinController extends ChangeNotifier {
       _waiting = _Waiting(
         link: link,
         service: service,
+        limit: _limits.putIfAbsent(link.address, _CheckLimit.new),
         code: receipt.code,
         start: _now(),
         expiresIn: receipt.expiresIn,
@@ -260,11 +265,33 @@ class JoinController extends ChangeNotifier {
   }
 }
 
-/// Times and limits of one open admission request.
+/// The checks that the app may still send to one venue (docs/contracts/join-link-v0.md).
+class _CheckLimit {
+  final List<Duration> _checks = [];
+  Duration _pauseEnd = Duration.zero;
+
+  /// The first moment that allows a check.
+  Duration get available =>
+      _checks.length < _maxChecksPerWindow ? _pauseEnd : _later(_checks.first + _checkWindow, _pauseEnd);
+
+  void addCheck(Duration now) {
+    _checks.add(now);
+    if (_checks.length > _maxChecksPerWindow) {
+      _checks.removeAt(0);
+    }
+  }
+
+  void pauseUntil(Duration end) => _pauseEnd = _later(_pauseEnd, end);
+}
+
+Duration _later(Duration a, Duration b) => a > b ? a : b;
+
+/// Times of one open admission request.
 class _Waiting {
   _Waiting({
     required this.link,
     required this.service,
+    required this.limit,
     required this.code,
     required Duration start,
     required Duration expiresIn,
@@ -273,47 +300,34 @@ class _Waiting {
 
   final JoinLink link;
   final JoinService service;
+  final _CheckLimit limit;
   final String code;
   final Duration deadline;
   Duration nextCheck;
   JoinProblem? problem;
   bool _isChecking = false;
-  Duration _pauseEnd = Duration.zero;
-  final List<Duration> _checks = [];
 
-  /// The first moment that the limits allow a check.
-  Duration get _available {
-    if (_checks.length < _maxChecksPerWindow) {
-      return _pauseEnd;
-    }
-    final slot = _checks[_checks.length - _maxChecksPerWindow] + _checkWindow;
-    return slot > _pauseEnd ? slot : _pauseEnd;
-  }
-
-  bool canCheck(Duration now) => !_isChecking && now >= _available && now < deadline;
+  bool canCheck(Duration now) => !_isChecking && now >= limit.available && now < deadline;
 
   /// The next moment at which the state changes without an answer.
   Duration nextChange(Duration now) => [
     deadline,
-    if (!_isChecking) ...[nextCheck, _available],
+    if (!_isChecking) ...[nextCheck, limit.available],
   ].where((time) => time > now).reduce((a, b) => a < b ? a : b);
 
   void startCheck(Duration now) {
     _isChecking = true;
-    _checks.add(now);
-    if (_checks.length > _maxChecksPerWindow) {
-      _checks.removeAt(0);
-    }
+    limit.addCheck(now);
   }
 
   void endCheck(Duration now, JoinProblem? result, Duration? pause) {
     _isChecking = false;
     problem = result;
     if (pause != null) {
-      _pauseEnd = now + pause;
+      limit.pauseUntil(now + pause);
     }
     final regular = now + _checkInterval;
-    nextCheck = regular > _available ? regular : _available;
+    nextCheck = _later(regular, limit.available);
   }
 }
 

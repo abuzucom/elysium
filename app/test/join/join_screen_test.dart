@@ -146,13 +146,28 @@ void main() {
     controller.cancel();
   });
 
-  test('names the possible wrong date for a refused certificate', () {
-    expect(problemText(JoinProblem.certificate), contains('date'));
-  });
-
-  test('tells every problem apart', () {
-    expect({for (final problem in JoinProblem.values) problemText(problem)}, hasLength(JoinProblem.values.length));
-  });
+  const remedies = {
+    JoinProblem.brokenLink: 'not a valid join link',
+    JoinProblem.updateNeeded: 'Update the app',
+    JoinProblem.unreachable: 'uses the network of the venue',
+    JoinProblem.certificate: 'date of the phone may be wrong',
+    JoinProblem.wrongVenue: 'Do not join',
+    JoinProblem.unsupportedPhone: 'no secure hardware',
+    JoinProblem.lockedPhone: 'Unlock the phone',
+    JoinProblem.unknownEvent: 'does not know this event',
+    JoinProblem.revoked: 'Staff ended the access',
+    JoinProblem.eventEnded: 'access of this phone has ended',
+    JoinProblem.requestExpired: 'request expired',
+    JoinProblem.busy: 'too many requests',
+    JoinProblem.notReady: 'cannot answer right now',
+    JoinProblem.failed: 'Something went wrong',
+  };
+  for (final problem in JoinProblem.values) {
+    test('tells the listener about ${problem.name}', () {
+      final matches = JoinProblem.values.where((other) => problemText(other).contains(remedies[problem]!));
+      expect(matches, [problem]);
+    });
+  }
 
   test('distinguishes a forged venue from a network fault', () {
     expect(problemText(JoinProblem.wrongVenue), isNot(contains('network')));
