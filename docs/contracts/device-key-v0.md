@@ -1,8 +1,8 @@
 # Device key contract, version 0
 
-Status: Draft for approval. No code implements it yet. After approval,
-any change to the channel, a method, an error code, or a key rule requires
-new approval (bootstrap section 5).
+Status: Approved v0 by the active human on 2026-12-31. No code implements
+it yet. Any change to the channel, a method, an error code, or a key rule
+requires new approval (bootstrap section 5).
 
 ## Purpose
 

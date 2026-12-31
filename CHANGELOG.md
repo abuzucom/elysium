@@ -11,7 +11,7 @@ that entry.
 
 ### Added
 
-- Draft the device key contract for approval.
+- Approve the device key contract.
 - Add the join link reader and the event service client to the app.
 - Serve the venue authority certificate from the event service.
 - Approve the join link contract and event API amendment A1.
