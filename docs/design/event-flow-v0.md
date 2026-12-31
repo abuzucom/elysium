@@ -11,7 +11,7 @@ Amendment A3, approved by the active human on 2026-12-31, binds every
 device signature in flows 2 and 3 to the venue. The event service
 implements it. Amendment A4, approved by the active human on
 2026-12-31, corrects the token rules on revoked access. The event service
-implements it except rule 3.
+implements it.
 
 ## Purpose
 
@@ -161,7 +161,7 @@ without staff approval.
 ## Amendment A4: enforcement of revoked access
 
 Status: Approved by the active human on 2026-12-31. The event service
-implements rules 1 and 2. No code implements rule 3 yet.
+implements it.
 
 ### Finding
 
@@ -261,9 +261,19 @@ mistake in the entrance.
 - The Go standard library provides the forwarding. No new dependency is
   necessary.
 
+### Measured on 2026-12-31
+
+A local chain of test source, gateway, and LiveKit v1.13.11 showed:
+
+- After a removal, LiveKit stops the audio at once. A phone that ignores the
+  message of LiveKit hears nothing more.
+- After the loss of the signaling connection alone, LiveKit sends audio for
+  at least 50 more seconds. A revocation therefore needs the removal.
+
 ### Not verified
 
-- How long audio continues after the loss of the signaling connection.
+- What the app does when its signaling connection breaks. The Go client of
+  LiveKit stops the audio at once.
 
 ### Alternatives
 

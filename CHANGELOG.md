@@ -7,10 +7,11 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.12.0] (2026-12-31)
+## [0.13.0] (2026-12-31)
 
 ### Added
 
+- Remove participants without a valid admission from every event room.
 - Let phones reach LiveKit only through the event service.
 - Approve a guarded LiveKit entrance and a room check for revoked access.
 - Record the decisions on listening in the app.

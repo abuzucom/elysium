@@ -43,6 +43,8 @@ func (r *switchRooms) RemoveParticipant(context.Context, string, string) error {
 	return r.err
 }
 
+func (*switchRooms) ListIdentities(context.Context, string) ([]string, error) { return nil, nil }
+
 func (r *switchRooms) setErr(err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

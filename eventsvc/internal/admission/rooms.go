@@ -30,7 +30,16 @@ type RoomRemover interface {
 	RemoveParticipant(ctx context.Context, room, identity string) error
 }
 
-// LiveKitRooms removes participants through the LiveKit room service API.
+// Rooms is the part of the LiveKit room service that the event service
+// needs.
+type Rooms interface {
+	RoomRemover
+	// ListIdentities returns the identity of every participant in the room.
+	// A room that does not exist has none.
+	ListIdentities(ctx context.Context, room string) ([]string, error)
+}
+
+// LiveKitRooms lists and removes participants through the LiveKit room service API.
 type LiveKitRooms struct {
 	client    livekit.RoomService
 	apiKey    string
@@ -79,10 +88,42 @@ func isLoopbackHost(host string) bool {
 	return err == nil && addr.IsLoopback()
 }
 
-// RemoveParticipant removes identity from room. The call carries a room
-// admin token scoped to that room only. It repeats once when LiveKit has no
-// answer.
+// RemoveParticipant removes identity from room. It repeats once when
+// LiveKit has no answer.
 func (r *LiveKitRooms) RemoveParticipant(ctx context.Context, room, identity string) error {
+	participant := &livekit.RoomParticipantIdentity{Room: room, Identity: identity}
+	return r.call(ctx, room, "remove participant", func(callCtx context.Context) error {
+		_, err := r.client.RemoveParticipant(callCtx, participant)
+		if hasTwirpCode(err, twirp.Unavailable) {
+			// The participant may have left during the call. LiveKit then
+			// waits for an answer that never comes. A second call finds it
+			// gone.
+			_, err = r.client.RemoveParticipant(callCtx, participant)
+		}
+		return err
+	})
+}
+
+// ListIdentities returns the identity of every participant in the room.
+func (r *LiveKitRooms) ListIdentities(ctx context.Context, room string) ([]string, error) {
+	identities := make([]string, 0)
+	err := r.call(ctx, room, "list participants", func(callCtx context.Context) error {
+		response, err := r.client.ListParticipants(callCtx, &livekit.ListParticipantsRequest{Room: room})
+		for _, participant := range response.GetParticipants() {
+			identities = append(identities, participant.GetIdentity())
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return identities, nil
+}
+
+// call runs one room service call within the timeout. It carries a room
+// admin token scoped to that room only. A missing room or participant is no
+// error, because nobody is there to list or to remove.
+func (r *LiveKitRooms) call(ctx context.Context, room, action string, send func(context.Context) error) error {
 	token, err := auth.NewAccessToken(r.apiKey, r.apiSecret).
 		SetVideoGrant(&auth.VideoGrant{RoomAdmin: true, Room: room}).
 		SetValidFor(adminTokenLifetime).
@@ -98,26 +139,16 @@ func (r *LiveKitRooms) RemoveParticipant(ctx context.Context, room, identity str
 	if err != nil {
 		return fmt.Errorf("attach room admin token: %w", err)
 	}
-	participant := &livekit.RoomParticipantIdentity{Room: room, Identity: identity}
-	_, err = r.client.RemoveParticipant(callCtx, participant)
-	if hasTwirpCode(err, twirp.Unavailable) {
-		// The participant may have left during the call. LiveKit then waits
-		// for an answer that never comes. A second call finds it gone.
-		_, err = r.client.RemoveParticipant(callCtx, participant)
-	}
-	if hasTwirpCode(err, twirp.NotFound) {
-		// The participant already left or never joined.
+	err = send(callCtx)
+	if err == nil || hasTwirpCode(err, twirp.NotFound) {
 		return nil
 	}
-	if err != nil {
-		// twirp reports a cancelled call as an internal error. Surface the
-		// context error so callers can tell a timeout apart.
-		if ctxErr := callCtx.Err(); ctxErr != nil {
-			return fmt.Errorf("remove participant: %w", ctxErr)
-		}
-		return fmt.Errorf("remove participant: %w", err)
+	// twirp reports a cancelled call as an internal error. Surface the
+	// context error so callers can tell a timeout apart.
+	if ctxErr := callCtx.Err(); ctxErr != nil {
+		return fmt.Errorf("%s: %w", action, ctxErr)
 	}
-	return nil
+	return fmt.Errorf("%s: %w", action, err)
 }
 
 // hasTwirpCode reports whether err is a room service error with the code.

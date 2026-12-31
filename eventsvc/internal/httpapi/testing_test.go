@@ -91,10 +91,12 @@ func synchronizedAt(utc time.Time) admission.VenueTime {
 	return admission.VenueTime{UTC: utc, Uncertainty: time.Millisecond, State: admission.SyncStateSynchronized}
 }
 
-// quietRooms is a room remover that always succeeds.
+// quietRooms is a room service without participants.
 type quietRooms struct{}
 
 func (quietRooms) RemoveParticipant(context.Context, string, string) error { return nil }
+
+func (quietRooms) ListIdentities(context.Context, string) ([]string, error) { return nil, nil }
 
 // errBroken stands for an unexpected failure inside the service. Its text
 // holds a line break, as a wrapped system error could.
