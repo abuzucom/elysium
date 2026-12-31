@@ -1,8 +1,8 @@
 # Join link contract, version 0
 
-Status: Draft for approval. No code implements it yet. After approval,
-any change to the form, a field, or an app rule requires new approval
-(bootstrap section 5).
+Status: Approved v0 by the active human on 2026-12-31. No code implements
+it yet. Any change to the form, a field, or an app rule requires new
+approval (bootstrap section 5).
 
 ## Purpose
 
@@ -56,7 +56,7 @@ the listener before it connects. It never logs the link.
 
 1. The app opens a TLS connection to `a` without a certificate check. It
    uses that connection for one call only: the venue certificate route of
-   the event API contract (proposed amendment A1). No other connection skips
+   the event API contract (amendment A1). No other connection skips
    the check. The app uses a separate TLS client for this call.
 2. That call carries no device key, no signature, and no event identifier.
 3. The app reads at most 8192 bytes of the response within 5 seconds.
@@ -120,10 +120,15 @@ of the attacker. That server could pass every message on to the real event
 service and receive a listener token after staff approve the phone.
 
 Each signed message therefore names the certificate authority that the app
-trusts (event API contract, proposed amendment A1). The app signs the digest
+trusts (event API contract, amendment A1). The app signs the digest
 that it checked against `f`. The real event service refuses a signature made
-for another authority. A forged code with the real fingerprint fails
-earlier, because the attacker holds no certificate from that authority.
+for another authority.
+
+The venue authority certificate is public. An attacker can also serve the
+real one behind a code with the real fingerprint and another address. The
+digest check then passes. Trust rule 5 stops that attempt: the attacker has
+no server certificate from that authority for the forged address. The app
+therefore never relaxes the check of later connections.
 
 A forged code can still lead a phone to a false stream. Staff control of the
 printed code covers that case. The active human chose this binding on

@@ -1,10 +1,11 @@
 # Event service HTTP API contract, version 0
 
 Status: Approved v0 by the active human on 2026-12-24 with the resolved
-decisions below. No code implements it yet. Any change to a route, a
-field, a signed message, or an error code requires new approval
-(bootstrap section 5). The last section proposes amendment A1. It has no
-effect before approval.
+decisions below. The event service implements that text. Any change to a
+route, a field, a signed message, or an error code requires new approval
+(bootstrap section 5). Amendment A1, approved by the active human on
+2026-12-31, adds the venue certificate route and binds the signatures to
+the venue. No code implements amendment A1 yet.
 
 ## Purpose
 
@@ -71,6 +72,8 @@ lands. No staff route reaches any network before then.
   a message, at most 128 bytes.
 - A message starts with an ASCII label and one zero byte. Each field
   follows as a 4-byte big-endian length and the field bytes.
+
+Amendment A1 replaces the messages in this table.
 
 | Purpose | Label | Fields in order |
 | --- | --- | --- |
@@ -348,9 +351,9 @@ JSON.
 - Each signed message label carries a version of its own. A label
   change is an incompatible change.
 
-## Proposed amendment A1: venue certificate route and bound signatures
+## Amendment A1: venue certificate route and bound signatures
 
-Status: Draft for approval.
+Status: Approved by the active human on 2026-12-31.
 
 The join link (`docs/contracts/join-link-v0.md`) carries the fingerprint of
 the venue authority certificate. The app needs a place to download that
@@ -375,7 +378,8 @@ Status 200. The certificate is public. The route needs no signature.
 Rules for the event service:
 
 - A new flag, proposed as `-venue-ca-cert-file`, names a PEM file with
-  exactly one certificate authority certificate.
+  exactly one certificate authority certificate. The process refuses to
+  start with any other content, such as a server certificate or a chain.
 - The listener API always requires the flag, also over plain HTTP on a
   loopback address. The process refuses to start without it.
 - With TLS, the process refuses to start when its own listener certificate
@@ -404,13 +408,15 @@ venue authority certificate.
 | Challenge request | `elysium/challenge-request/v1` | event identifier, authority digest, public key, nonce |
 | Challenge answer | `elysium/session-challenge/v1` | event identifier, authority digest, challenge |
 
-- The app signs the digest of the certificate that it trusts.
-- The event service builds each message with the digest of its own
-  `-venue-ca-cert-file`. It never reads the digest from a request.
+- The app builds and signs all three messages. It uses the digest of the
+  certificate that it trusts.
+- To verify a signature, the event service rebuilds the same message with
+  the digest of its own `-venue-ca-cert-file`. It never reads the digest
+  from a request.
 - A signature for another authority or with a `v0` label fails as
   `bad_signature`. The service accepts no `v0` label.
 - The path prefix stays `/v0`. An incompatible change normally needs a new
   prefix. This change keeps it, because no deployed client exists.
 
-After approval, `docs/design/event-flow-v0.md` gains a matching amendment for
+Amendment A3 of `docs/design/event-flow-v0.md` holds the matching change for
 flows 2 and 3. The admission core changes before the app uses the messages.

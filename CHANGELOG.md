@@ -11,7 +11,7 @@ that entry.
 
 ### Added
 
-- Draft the join link contract and event API amendment A1 for approval.
+- Approve the join link contract and event API amendment A1.
 
 ### Changed
 

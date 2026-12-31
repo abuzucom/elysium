@@ -7,6 +7,9 @@ contracts requires new approval (bootstrap section 5). Amendment A1
 limits. Its pull request merged on 2026-11-18. Amendment A2
 (2026-11-18) shortens the listener token lifetime to 10 minutes. Its
 pull request merged on 2026-11-26. Both amendments are in effect.
+Amendment A3, approved by the active human on 2026-12-31, binds every
+device signature in flows 2 and 3 to the venue. No code implements
+amendment A3 yet.
 
 ## Purpose
 
@@ -68,8 +71,10 @@ cloud planning and full event UX stay out of scope.
 
 1. The listener app generates a device key pair if none exists.
 2. The app sends an admission request with the device public key, signed
-   with the device key. The event service returns a six-digit
-   confirmation identifier unique among open requests for the event.
+   with the device key. The signature also covers the digest of the venue
+   authority certificate that the app trusts (amendment A3). The event
+   service returns a six-digit confirmation identifier unique among open
+   requests for the event.
 3. The listener shows the identifier to admissions staff.
 4. Staff find the request by identifier in the staff console, check the
    listener in person, and approve it.
@@ -84,8 +89,10 @@ without staff approval.
 
 1. The app requests a challenge from the event service. The request
    carries the event, the device public key, and a fresh random nonce,
-   signed with the device key (amendment A1). Only a device with a
-   valid, unrevoked Admission for the event receives a challenge.
+   signed with the device key (amendment A1). This signature and the one
+   in step 2 also cover the digest of the venue authority certificate
+   that the app trusts (amendment A3). Only a device with a valid,
+   unrevoked Admission for the event receives a challenge.
 2. The app signs the challenge with the device key.
 3. The event service verifies the signature, finds a valid Admission for
    the event, and reads venue UTC from VenueTimeService.
