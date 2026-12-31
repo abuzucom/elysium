@@ -568,6 +568,22 @@ These Gate 0 findings remain unverified.
   log may hold them needs the same retention decision as device
   identifiers.
 
+## Listener app event client (experimental configuration and findings)
+
+- `app/lib/join` holds the client. Each call opens a TLS connection of its
+  own. That costs one handshake per approval check.
+- A call ends after 15 seconds, the certificate download after 5 seconds.
+  An answer holds at most 16384 bytes.
+- The client refuses a duration above one day. It ignores a `Retry-After`
+  above 99999 seconds.
+- Any TLS failure of a later connection counts as a certificate failure.
+  The app cannot tell a wrong phone date from a wrong server certificate.
+- No test proves that the client ignores the trust store of the phone.
+  Such a test needs a certificate from a public authority.
+- The full join flow passed against the real event service in a local run
+  on 2026-12-31. `openssl` stood in for the phone key. CI does not repeat
+  that run.
+
 ## Calendar and scheduling
 
 - Event scheduling gap and overlap rules for recurring local-time
