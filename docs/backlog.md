@@ -532,8 +532,10 @@ These Gate 0 findings remain unverified.
 - The startup check of the listener certificate uses the controller
   system clock. A controller with a wrong date refuses to start.
 - The authority certificate may itself carry the signature of another
-  authority. Whether the TLS library of the app accepts such an anchor
-  needs a check with the app.
+  authority. Dart 3.13.7 on Linux accepts such a certificate as the only
+  trust anchor (checked 2026-12-31). iOS and Android still need a check.
+- The startup check does not compare the listener certificate with the
+  address in the join link. The process does not know that address.
 - A process without the listener API holds no venue authority. Its
   admission service refuses every signed device call.
 - `-listener-addr` starts the listener API. It needs

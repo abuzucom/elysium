@@ -23,6 +23,9 @@ func TestVenueCARouteReturnsCertificate(t *testing.T) {
 	if got := response.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("cache control %q, want no-store", got)
 	}
+	if got := response.Header().Get("Content-Type"); got != jsonContentType {
+		t.Errorf("content type %q, want %q", got, jsonContentType)
+	}
 	var body map[string]string
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)

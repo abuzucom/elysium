@@ -91,6 +91,9 @@ func TestServiceRefusesUnboundSignatures(t *testing.T) {
 			if _, err := f.service.RequestAdmission(testSource, request); !errors.Is(err, ErrBadSignature) {
 				t.Errorf("admission request: error %v, want ErrBadSignature", err)
 			}
+			if open := f.service.openRequests(testEventID, f.clock.Monotonic()); len(open) != 0 {
+				t.Errorf("a refused admission request left %d open requests", len(open))
+			}
 
 			f.admit(t, device)
 			nonce := make([]byte, ChallengeNonceBytes)
@@ -102,6 +105,9 @@ func TestServiceRefusesUnboundSignatures(t *testing.T) {
 			if _, err := f.service.Challenge(testSource, challengeRequest); !errors.Is(err, ErrBadSignature) {
 				t.Errorf("challenge request: error %v, want ErrBadSignature", err)
 			}
+			if len(f.service.challenges) != 0 {
+				t.Errorf("a refused challenge request left %d challenges", len(f.service.challenges))
+			}
 
 			challenge, err := f.service.Challenge(testSource, device.challengeRequest(t, testEventID))
 			if err != nil {
@@ -109,8 +115,9 @@ func TestServiceRefusesUnboundSignatures(t *testing.T) {
 			}
 			answer := device.tokenRequest(t, testEventID, challenge)
 			answer.Signature = device.sign(t, messages.session(challenge))
-			if _, err := f.service.IssueToken(answer); !errors.Is(err, ErrBadSignature) {
-				t.Errorf("challenge answer: error %v, want ErrBadSignature", err)
+			token, err := f.service.IssueToken(answer)
+			if !errors.Is(err, ErrBadSignature) || token != (Token{}) {
+				t.Errorf("challenge answer: token %+v, error %v, want none and ErrBadSignature", token, err)
 			}
 		})
 	}

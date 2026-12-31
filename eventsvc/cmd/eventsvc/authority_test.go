@@ -98,10 +98,17 @@ func (v testVenue) pool() *x509.CertPool {
 // serverCertificate returns a certificate of the venue for 127.0.0.1.
 func (v testVenue) serverCertificate(t *testing.T, usage x509.ExtKeyUsage) (*x509.Certificate, *ecdsa.PrivateKey) {
 	t.Helper()
+	return v.serverCertificateValid(t, usage, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+}
+
+func (v testVenue) serverCertificateValid(
+	t *testing.T, usage x509.ExtKeyUsage, notBefore, notAfter time.Time,
+) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
 	key := newTestKey(t)
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "test listener"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		NotBefore: notBefore, NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
 		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
 	}
@@ -121,7 +128,12 @@ func writeTestKey(t *testing.T, key *ecdsa.PrivateKey, mode os.FileMode) string 
 	if err != nil {
 		t.Fatalf("marshal key: %v", err)
 	}
-	path := writeTestFile(t, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	path := filepath.Join(t.TempDir(), "key.pem")
+	content := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatalf("write key: %v", err)
+	}
+	// The umask may narrow the mode, so the test sets it explicitly.
 	if err := os.Chmod(path, mode); err != nil {
 		t.Fatalf("chmod key: %v", err)
 	}
@@ -165,30 +177,34 @@ func TestLoadVenueAuthorityRefusals(t *testing.T) {
 		t.Fatalf("read authority: %v", err)
 	}
 	wrongType := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: venue.certificate.Raw})
-	cases := map[string]string{
-		"signing without authority": writeTestPEM(t, noAuthority.Raw),
-		"wrong PEM type":            writeTestFile(t, wrongType),
-		"missing file":              filepath.Join(t.TempDir(), "missing.pem"),
-		"empty file":                writeTestFile(t, nil),
-		"no PEM content":            writeTestFile(t, []byte("not a certificate")),
-		"server certificate":        writeTestPEM(t, leaf.Raw),
-		"authority without signing": writeTestPEM(t, noSigningCA.Raw),
-		"chain":                     writeTestPEM(t, venue.certificate.Raw, leaf.Raw),
-		"text after certificate":    writeTestFile(t, append(append([]byte{}, valid...), "extra"...)),
-		"text before certificate":   writeTestFile(t, append([]byte("extra\n"), valid...)),
-		"private key":               writeTestKey(t, key, 0o600),
-		"broken certificate":        writeTestPEM(t, []byte("broken")),
-		"oversized certificate":     writeTestPEM(t, oversized.Raw),
+	cases := map[string]struct{ path, reason string }{
+		"signing without authority": {writeTestPEM(t, noAuthority.Raw), "not a certificate authority"},
+		"wrong PEM type":            {writeTestFile(t, wrongType), "must hold a certificate"},
+		"missing file":              {filepath.Join(t.TempDir(), "missing.pem"), "no such file"},
+		"empty file":                {writeTestFile(t, nil), "exactly one PEM block"},
+		"no PEM content":            {writeTestFile(t, []byte("not a certificate")), "exactly one PEM block"},
+		"server certificate":        {writeTestPEM(t, leaf.Raw), "not a certificate authority"},
+		"authority without signing": {writeTestPEM(t, noSigningCA.Raw), "not a certificate authority"},
+		"chain":                     {writeTestPEM(t, venue.certificate.Raw, leaf.Raw), "exactly one PEM block"},
+		"text after certificate":    {writeTestFile(t, append(append([]byte{}, valid...), "extra"...)), "exactly one PEM block"},
+		"text before certificate":   {writeTestFile(t, append([]byte("extra\n"), valid...)), "exactly one PEM block"},
+		"private key":               {writeTestKey(t, key, 0o600), "must hold a certificate"},
+		"broken certificate":        {writeTestPEM(t, []byte("broken")), "parse certificate"},
+		"oversized certificate":     {writeTestPEM(t, oversized.Raw), "exceeds"},
 	}
-	for name, path := range cases {
+	for name, refused := range cases {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
 				if cause := recover(); cause != nil {
 					t.Fatalf("loadVenueAuthority panicked: %v", cause)
 				}
 			}()
-			if _, err := loadVenueAuthority(config{venueCAFile: path}); err == nil {
+			_, err := loadVenueAuthority(config{venueCAFile: refused.path})
+			if err == nil {
 				t.Fatal("loadVenueAuthority accepted the file")
+			}
+			if !strings.Contains(err.Error(), refused.reason) {
+				t.Fatalf("error %q does not name the reason %q", err, refused.reason)
 			}
 		})
 	}
@@ -200,9 +216,14 @@ func TestListenerServerRefusesUntrustedCertificate(t *testing.T) {
 	venue := newTestVenue(t)
 	otherCert, otherKey := newTestVenue(t).writeServerFiles(t, 0o600)
 	clientCert, clientKey := venue.serverCertificate(t, x509.ExtKeyUsageClientAuth)
+	now := time.Now()
+	expired, expiredKey := venue.serverCertificateValid(t, x509.ExtKeyUsageServerAuth, now.Add(-2*time.Hour), now.Add(-time.Hour))
+	early, earlyKey := venue.serverCertificateValid(t, x509.ExtKeyUsageServerAuth, now.Add(time.Hour), now.Add(2*time.Hour))
 	cases := map[string][2]string{
 		"certificate of another authority": {otherCert, otherKey},
 		"client certificate":               {writeTestPEM(t, clientCert.Raw), writeTestKey(t, clientKey, 0o600)},
+		"expired certificate":              {writeTestPEM(t, expired.Raw), writeTestKey(t, expiredKey, 0o600)},
+		"certificate not valid yet":        {writeTestPEM(t, early.Raw), writeTestKey(t, earlyKey, 0o600)},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for name, files := range cases {
@@ -226,7 +247,30 @@ func TestListenerServerRefusesUntrustedCertificate(t *testing.T) {
 				server.listener.Close()
 				t.Fatal("newListenerServer accepted the certificate")
 			}
+			if !strings.Contains(err.Error(), "does not verify against the venue authority") {
+				t.Fatalf("error %q does not name the failed verification", err)
+			}
 		})
+	}
+}
+
+// A venue may keep its authority key offline and sign server
+// certificates with an intermediate.
+func TestVerifyServerAcceptsIntermediate(t *testing.T) {
+	venue := newTestVenue(t)
+	key := newTestKey(t)
+	intermediate := testVenue{key: key, certificate: signTestCertificate(t, &x509.Certificate{
+		SerialNumber: big.NewInt(6), Subject: pkix.Name{CommonName: "test intermediate"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
+	}, venue.certificate, key, venue.key)}
+	leaf, _ := intermediate.serverCertificate(t, x509.ExtKeyUsageServerAuth)
+	authority := venueAuthority{certificate: venue.certificate, digest: venue.digest}
+	if err := authority.verifyServer([][]byte{leaf.Raw, intermediate.certificate.Raw}); err != nil {
+		t.Fatalf("chain with an intermediate: %v", err)
+	}
+	if err := authority.verifyServer([][]byte{leaf.Raw}); err == nil {
+		t.Fatal("a chain without its intermediate was accepted")
 	}
 }
 
