@@ -82,6 +82,7 @@ func newStaffFixtureWithRandom(t *testing.T, random io.Reader) staffFixture {
 		LiveKitAPIKey:    testAPIKey,
 		LiveKitAPISecret: testAPISecret,
 		Rooms:            rooms,
+		Authority:        testAuthority,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
@@ -100,7 +101,7 @@ func newStaffFixtureWithRandom(t *testing.T, random io.Reader) staffFixture {
 	if err != nil {
 		t.Fatalf("NewStaffHandler: %v", err)
 	}
-	listenerHandler, err := NewListenerHandler(ListenerConfig{Service: service, LiveKitURL: testLiveKitURL, Logger: logger})
+	listenerHandler, err := NewListenerHandler(ListenerConfig{Service: service, LiveKitURL: testLiveKitURL, VenueCA: testVenueCA, Logger: logger})
 	if err != nil {
 		t.Fatalf("NewListenerHandler: %v", err)
 	}

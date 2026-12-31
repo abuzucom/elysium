@@ -156,7 +156,7 @@ func TestStaffServerRefusesNonLoopbackAddress(t *testing.T) {
 		t.Fatalf("parseConfig: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	service, err := newService(cfg, testSecret, logger)
+	service, err := newService(cfg, testSecret, venueAuthority{}, logger)
 	if err != nil {
 		t.Fatalf("newService: %v", err)
 	}
@@ -174,6 +174,7 @@ func TestRunServesFullFlowAcrossBothAPIs(t *testing.T) {
 	secretFile := writeSecret(t, testSecret, 0o600)
 	// No LiveKit runs in this test. Room removal then fails at once, and
 	// the revocation must answer 202.
+	venue := newTestVenue(t)
 	args := []string{
 		"-livekit-url", "http://" + closedLoopbackAddr(t),
 		"-livekit-api-key", "test-key",
@@ -181,6 +182,7 @@ func TestRunServesFullFlowAcrossBothAPIs(t *testing.T) {
 		"-dev-system-clock",
 		"-listener-addr", "127.0.0.1:0",
 		"-livekit-public-url", testPublicLiveKitURL,
+		"-venue-ca-cert-file", venue.caFile,
 		"-staff-addr", "127.0.0.1:0",
 	}
 	logs := newSyncBuffer()
@@ -212,7 +214,7 @@ func TestRunServesFullFlowAcrossBothAPIs(t *testing.T) {
 	}
 	status = listener.send(t, http.MethodPost, eventPath+"/admission-requests", map[string]string{
 		"public_key": device.publicKey(),
-		"signature":  device.signed(t, admission.RequestMessage(event.ID, device.der)),
+		"signature":  device.signed(t, admission.RequestMessage(event.ID, venue.digest, device.der)),
 	}, &receipt)
 	if status != http.StatusOK || receipt.DeviceID != admission.DeviceID(device.der) {
 		t.Fatalf("admission request: status %d, receipt %+v", status, receipt)
@@ -237,7 +239,7 @@ func TestRunServesFullFlowAcrossBothAPIs(t *testing.T) {
 	status = listener.send(t, http.MethodPost, eventPath+"/challenges", map[string]string{
 		"public_key": device.publicKey(),
 		"nonce":      base64.RawURLEncoding.EncodeToString(nonce),
-		"signature":  device.signed(t, admission.ChallengeRequestMessage(event.ID, device.der, nonce)),
+		"signature":  device.signed(t, admission.ChallengeRequestMessage(event.ID, venue.digest, device.der, nonce)),
 	}, &issued)
 	if status != http.StatusOK {
 		t.Fatalf("challenge: status %d", status)
@@ -256,7 +258,7 @@ func TestRunServesFullFlowAcrossBothAPIs(t *testing.T) {
 	status = listener.send(t, http.MethodPost, eventPath+"/tokens", map[string]string{
 		"public_key": device.publicKey(),
 		"challenge":  issued.Challenge,
-		"signature":  device.signed(t, admission.SessionMessage(event.ID, challenge)),
+		"signature":  device.signed(t, admission.SessionMessage(event.ID, venue.digest, challenge)),
 	}, &token)
 	if status != http.StatusOK {
 		t.Fatalf("token: status %d", status)
@@ -346,6 +348,7 @@ func TestRunReleasesListenerWhenStaffAPIFails(t *testing.T) {
 	args := append(validArgs(secretFile),
 		"-listener-addr", listenerAddr,
 		"-livekit-public-url", testPublicLiveKitURL,
+		"-venue-ca-cert-file", newTestVenue(t).caFile,
 		"-staff-addr", "0.0.0.0:0",
 	)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

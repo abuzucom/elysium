@@ -28,6 +28,7 @@ var (
 	testEventStart = time.Date(2026, 11, 20, 20, 0, 0, 0, time.UTC)
 	testEventEnd   = time.Date(2026, 11, 21, 2, 0, 0, 0, time.UTC)
 	testSource     = netip.MustParseAddr("10.10.0.5")
+	testAuthority  = NewAuthorityDigest([]byte("venue authority"))
 )
 
 // fakeClock is a venue clock, a system clock, and a monotonic clock under
@@ -129,7 +130,7 @@ func (d testDevice) admissionRequest(t *testing.T, eventID string) SignedRequest
 	return SignedRequest{
 		EventID:   eventID,
 		PublicKey: d.der,
-		Signature: d.sign(t, RequestMessage(eventID, d.der)),
+		Signature: d.sign(t, RequestMessage(eventID, testAuthority, d.der)),
 	}
 }
 
@@ -149,7 +150,7 @@ func (d testDevice) challengeRequestWithNonce(t *testing.T, eventID string, nonc
 		EventID:   eventID,
 		PublicKey: d.der,
 		Nonce:     nonce,
-		Signature: d.sign(t, ChallengeRequestMessage(eventID, d.der, nonce)),
+		Signature: d.sign(t, ChallengeRequestMessage(eventID, testAuthority, d.der, nonce)),
 	}
 }
 
@@ -159,7 +160,7 @@ func (d testDevice) tokenRequest(t *testing.T, eventID string, challenge []byte)
 		EventID:   eventID,
 		PublicKey: d.der,
 		Challenge: challenge,
-		Signature: d.sign(t, SessionMessage(eventID, challenge)),
+		Signature: d.sign(t, SessionMessage(eventID, testAuthority, challenge)),
 	}
 }
 
@@ -193,6 +194,7 @@ func newFixtureWith(t *testing.T, random interface{ Read([]byte) (int, error) },
 		LiveKitAPIKey:    testAPIKey,
 		LiveKitAPISecret: testAPISecret,
 		Rooms:            rooms,
+		Authority:        testAuthority,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)

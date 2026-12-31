@@ -20,10 +20,20 @@ const (
 // Domain separation labels keep a signature for one purpose from
 // verifying for another.
 const (
-	requestLabel   = "elysium/admission-request/v0"
-	sessionLabel   = "elysium/session-challenge/v0"
-	challengeLabel = "elysium/challenge-request/v0"
+	requestLabel   = "elysium/admission-request/v1"
+	sessionLabel   = "elysium/session-challenge/v1"
+	challengeLabel = "elysium/challenge-request/v1"
 )
+
+// AuthorityDigest is the SHA-256 digest of the DER encoding of the venue
+// authority certificate. Every device signature names it, so a signature
+// made for one venue never verifies at another.
+type AuthorityDigest [sha256.Size]byte
+
+// NewAuthorityDigest returns the digest of a DER certificate.
+func NewAuthorityDigest(certificate []byte) AuthorityDigest {
+	return sha256.Sum256(certificate)
+}
 
 // DeviceID derives the device identifier from its PKIX DER public key.
 func DeviceID(publicKey []byte) string {
@@ -32,19 +42,19 @@ func DeviceID(publicKey []byte) string {
 }
 
 // RequestMessage returns the bytes a device signs to request admission.
-func RequestMessage(eventID string, publicKey []byte) []byte {
-	return signedMessage(requestLabel, []byte(eventID), publicKey)
+func RequestMessage(eventID string, authority AuthorityDigest, publicKey []byte) []byte {
+	return signedMessage(requestLabel, []byte(eventID), authority[:], publicKey)
 }
 
 // ChallengeRequestMessage returns the bytes a device signs to request a
 // challenge.
-func ChallengeRequestMessage(eventID string, publicKey, nonce []byte) []byte {
-	return signedMessage(challengeLabel, []byte(eventID), publicKey, nonce)
+func ChallengeRequestMessage(eventID string, authority AuthorityDigest, publicKey, nonce []byte) []byte {
+	return signedMessage(challengeLabel, []byte(eventID), authority[:], publicKey, nonce)
 }
 
 // SessionMessage returns the bytes a device signs to answer a challenge.
-func SessionMessage(eventID string, challenge []byte) []byte {
-	return signedMessage(sessionLabel, []byte(eventID), challenge)
+func SessionMessage(eventID string, authority AuthorityDigest, challenge []byte) []byte {
+	return signedMessage(sessionLabel, []byte(eventID), authority[:], challenge)
 }
 
 // signedMessage joins a label and length-prefixed fields. Length prefixes

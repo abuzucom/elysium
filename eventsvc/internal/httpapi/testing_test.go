@@ -39,6 +39,10 @@ const (
 var (
 	testEventStart = time.Date(2026, 11, 20, 20, 0, 0, 0, time.UTC)
 	testEventEnd   = time.Date(2026, 11, 21, 2, 0, 0, 0, time.UTC)
+	// testVenueCA stands for the DER bytes of the authority certificate.
+	// The handler returns them unread.
+	testVenueCA   = []byte("venue authority certificate")
+	testAuthority = admission.NewAuthorityDigest(testVenueCA)
 )
 
 // fakeClock is a venue clock, a system clock, and a monotonic clock under
@@ -184,7 +188,7 @@ func (d testDevice) admissionBody(t *testing.T, eventID string) map[string]strin
 	t.Helper()
 	return map[string]string{
 		"public_key": encode(d.der),
-		"signature":  encode(d.sign(t, admission.RequestMessage(eventID, d.der))),
+		"signature":  encode(d.sign(t, admission.RequestMessage(eventID, testAuthority, d.der))),
 	}
 }
 
@@ -203,7 +207,7 @@ func (d testDevice) challengeBody(t *testing.T, eventID string, nonce []byte) ma
 	return map[string]string{
 		"public_key": encode(d.der),
 		"nonce":      encode(nonce),
-		"signature":  encode(d.sign(t, admission.ChallengeRequestMessage(eventID, d.der, nonce))),
+		"signature":  encode(d.sign(t, admission.ChallengeRequestMessage(eventID, testAuthority, d.der, nonce))),
 	}
 }
 
@@ -213,7 +217,7 @@ func (d testDevice) tokenBody(t *testing.T, eventID string, challenge []byte) ma
 	return map[string]string{
 		"public_key": encode(d.der),
 		"challenge":  encode(challenge),
-		"signature":  encode(d.sign(t, admission.SessionMessage(eventID, challenge))),
+		"signature":  encode(d.sign(t, admission.SessionMessage(eventID, testAuthority, challenge))),
 	}
 }
 
@@ -239,6 +243,7 @@ func newFixture(t *testing.T) fixture {
 		LiveKitAPIKey:    testAPIKey,
 		LiveKitAPISecret: testAPISecret,
 		Rooms:            quietRooms{},
+		Authority:        testAuthority,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
@@ -251,6 +256,7 @@ func newFixture(t *testing.T) fixture {
 	handler, err := NewListenerHandler(ListenerConfig{
 		Service:    service,
 		LiveKitURL: testLiveKitURL,
+		VenueCA:    testVenueCA,
 		Logger:     slog.New(slog.NewTextHandler(logs, nil)),
 	})
 	if err != nil {

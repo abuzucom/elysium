@@ -58,6 +58,10 @@ type Config struct {
 	// Rooms removes participants from LiveKit rooms on revocation and
 	// at admission end. Production code passes a LiveKitRooms.
 	Rooms RoomRemover
+	// Authority names the venue in every device signature. A process
+	// that serves no phone leaves it zero. The service then refuses
+	// every signed device call.
+	Authority AuthorityDigest
 }
 
 // isNilRemover reports a nil remover, including a nil value of any
@@ -201,6 +205,9 @@ func validateEvent(event Event) error {
 // returns its confirmation identifier. A device with an open request for
 // the event receives that request again.
 func (s *Service) RequestAdmission(source netip.Addr, request SignedRequest) (RequestReceipt, error) {
+	if s.cfg.Authority == (AuthorityDigest{}) {
+		return RequestReceipt{}, ErrNoAuthority
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.cfg.Monotonic()
@@ -212,7 +219,7 @@ func (s *Service) RequestAdmission(source netip.Addr, request SignedRequest) (Re
 	if _, err := s.event(request.EventID); err != nil {
 		return RequestReceipt{}, err
 	}
-	message := RequestMessage(request.EventID, request.PublicKey)
+	message := RequestMessage(request.EventID, s.cfg.Authority, request.PublicKey)
 	if err := verifyDevice(request.PublicKey, message, request.Signature); err != nil {
 		return RequestReceipt{}, err
 	}
@@ -397,6 +404,9 @@ func (s *Service) endRemoval(eventID, deviceID string) {
 // quota binds to the signing device, so senders sharing a source address
 // cannot spend each other's quota with valid requests.
 func (s *Service) Challenge(source netip.Addr, request ChallengeRequest) ([]byte, error) {
+	if s.cfg.Authority == (AuthorityDigest{}) {
+		return nil, ErrNoAuthority
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// The event check runs first. Calls for unknown or malformed events
@@ -437,7 +447,7 @@ func (s *Service) authorizeChallenge(request ChallengeRequest, deviceID string, 
 	if len(request.Nonce) != ChallengeNonceBytes {
 		return fmt.Errorf("%w: nonce must hold %d bytes", ErrInvalidArgument, ChallengeNonceBytes)
 	}
-	message := ChallengeRequestMessage(request.EventID, request.PublicKey, request.Nonce)
+	message := ChallengeRequestMessage(request.EventID, s.cfg.Authority, request.PublicKey, request.Nonce)
 	if err := verifyDevice(request.PublicKey, message, request.Signature); err != nil {
 		return err
 	}
@@ -897,12 +907,15 @@ func (s *Service) consumeChallenge(eventID string, value []byte) bool {
 // LiveKit token for the event room. Venue UTC decides eligibility and
 // lifetime.
 func (s *Service) IssueToken(request TokenRequest) (Token, error) {
+	if s.cfg.Authority == (AuthorityDigest{}) {
+		return Token{}, ErrNoAuthority
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.consumeChallenge(request.EventID, request.Challenge) {
 		return Token{}, ErrChallengeInvalid
 	}
-	message := SessionMessage(request.EventID, request.Challenge)
+	message := SessionMessage(request.EventID, s.cfg.Authority, request.Challenge)
 	if err := verifyDevice(request.PublicKey, message, request.Signature); err != nil {
 		return Token{}, err
 	}

@@ -78,8 +78,9 @@ func TestVenueClockReadsDaemon(t *testing.T) {
 
 // Approval needs venue time and records it.
 func TestRunApprovesWithDaemonTime(t *testing.T) {
-	args := append(validArgs(writeSecret(t, testSecret, 0o600)),
-		"-listener-addr", "127.0.0.1:0", "-livekit-public-url", testPublicLiveKitURL, "-staff-addr", "127.0.0.1:0")
+	venue := newTestVenue(t)
+	args := append(listenerArgs(t, writeSecret(t, testSecret, 0o600)),
+		"-venue-ca-cert-file", venue.caFile, "-staff-addr", "127.0.0.1:0")
 	args = append(args, startVenueDaemon(t, "synchronized")...)
 	logs := newSyncBuffer()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -110,7 +111,7 @@ func TestRunApprovesWithDaemonTime(t *testing.T) {
 	}
 	path := "/v0/events/" + event.ID
 	if status := listener.send(t, http.MethodPost, path+"/admission-requests", map[string]string{
-		"public_key": device.publicKey(), "signature": device.signed(t, admission.RequestMessage(event.ID, device.der)),
+		"public_key": device.publicKey(), "signature": device.signed(t, admission.RequestMessage(event.ID, venue.digest, device.der)),
 	}, &receipt); status != http.StatusOK {
 		t.Fatalf("admission request: status %d", status)
 	}

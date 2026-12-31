@@ -47,6 +47,9 @@ type config struct {
 	listenerAddr        string
 	listenerTLSCertFile string
 	listenerTLSKeyFile  string
+	// venueCAFile holds the venue authority certificate. The listener API
+	// serves it, and every device signature names it.
+	venueCAFile string
 	// liveKitPublicURL is the LiveKit URL the listener API hands to
 	// phones. liveKitURL names the room service and may be loopback.
 	liveKitPublicURL string
@@ -74,6 +77,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.StringVar(&cfg.listenerAddr, "listener-addr", "", "host:port of the listener API; empty runs no listener API")
 	flags.StringVar(&cfg.listenerTLSCertFile, "listener-tls-cert-file", "", "PEM certificate chain of the listener API; required unless -listener-addr is a loopback address")
 	flags.StringVar(&cfg.listenerTLSKeyFile, "listener-tls-key-file", "", "PEM private key of the listener API, readable by its owner only")
+	flags.StringVar(&cfg.venueCAFile, "venue-ca-cert-file", "", "PEM certificate of the venue authority that phones trust (required with -listener-addr)")
 	flags.StringVar(&cfg.liveKitPublicURL, "livekit-public-url", "", "LiveKit URL the listener API returns to phones: wss, or ws on a loopback host (required with -listener-addr)")
 	flags.StringVar(&cfg.staffAddr, "staff-addr", "", "host:port of the staff API on a loopback address; empty runs no staff API")
 	flags.StringVar(&cfg.venueTimeAddr, "venue-time-addr", "", "host:port of the venue time daemon; empty leaves venue time unsynchronized")
@@ -175,8 +179,8 @@ func (systemVenueClock) Now() admission.VenueTime {
 
 // newService builds the admission service for a configuration without a
 // venue time daemon.
-func newService(cfg config, secret string, logger *slog.Logger) (*admission.Service, error) {
-	return newServiceWithClock(cfg, secret, localClock(cfg, logger))
+func newService(cfg config, secret string, authority venueAuthority, logger *slog.Logger) (*admission.Service, error) {
+	return newServiceWithClock(cfg, secret, authority, localClock(cfg, logger))
 }
 
 // localClock returns the clock of a process without a venue time daemon.
@@ -190,7 +194,7 @@ func localClock(cfg config, logger *slog.Logger) admission.VenueClock {
 
 // newServiceWithClock builds the admission service from the
 // configuration.
-func newServiceWithClock(cfg config, secret string, clock admission.VenueClock) (*admission.Service, error) {
+func newServiceWithClock(cfg config, secret string, authority venueAuthority, clock admission.VenueClock) (*admission.Service, error) {
 	rooms, err := admission.NewLiveKitRooms(cfg.liveKitURL, cfg.liveKitAPIKey, secret, &http.Client{})
 	if err != nil {
 		return nil, err
@@ -206,6 +210,7 @@ func newServiceWithClock(cfg config, secret string, clock admission.VenueClock) 
 		LiveKitAPIKey:    cfg.liveKitAPIKey,
 		LiveKitAPISecret: secret,
 		Rooms:            rooms,
+		Authority:        authority.digest,
 	})
 }
 
@@ -221,11 +226,18 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	authority, err := loadVenueAuthority(cfg)
+	if err != nil {
+		return err
+	}
+	if authority.certificate != nil {
+		logger.Info("venue authority loaded", "fingerprint", authority.fingerprint())
+	}
 	venueTime, err := newVenueTime(cfg, logger)
 	if err != nil {
 		return err
 	}
-	service, err := newServiceWithClock(cfg, secret, venueTime.clock)
+	service, err := newServiceWithClock(cfg, secret, authority, venueTime.clock)
 	if err != nil {
 		return err
 	}
@@ -239,7 +251,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	servers, err := newServers(cfg, service, logger)
+	servers, err := newServers(cfg, authority, service, logger)
 	if err != nil {
 		return err
 	}

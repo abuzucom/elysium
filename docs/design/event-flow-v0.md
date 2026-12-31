@@ -8,8 +8,8 @@ limits. Its pull request merged on 2026-11-18. Amendment A2
 (2026-11-18) shortens the listener token lifetime to 10 minutes. Its
 pull request merged on 2026-11-26. Both amendments are in effect.
 Amendment A3, approved by the active human on 2026-12-31, binds every
-device signature in flows 2 and 3 to the venue. No code implements
-amendment A3 yet.
+device signature in flows 2 and 3 to the venue. The event service
+implements it.
 
 ## Purpose
 
