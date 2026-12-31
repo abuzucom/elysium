@@ -146,6 +146,10 @@ type Service struct {
 	challenges      map[string]challenge
 	// eventChallenges counts outstanding challenges per event.
 	eventChallenges map[string]int
+	// sessions holds the open LiveKit connections per device.
+	sessions map[deviceKey]map[*openSession]bool
+	// sessionCount counts the open connections of all devices.
+	sessionCount int
 }
 
 // NewService validates the configuration and returns a Service.
@@ -165,6 +169,7 @@ func NewService(cfg Config) (*Service, error) {
 		sweepHolds:        make(map[string]string),
 		challenges:        make(map[string]challenge),
 		eventChallenges:   make(map[string]int),
+		sessions:          make(map[deviceKey]map[*openSession]bool),
 	}, nil
 }
 
@@ -320,8 +325,9 @@ func findByCode(requests []Request, code string) (Request, bool) {
 	return Request{}, false
 }
 
-// Revoke marks an admission revoked and removes the device from the event
-// room. Refresh stops at once. The admission stays revoked when removal
+// Revoke marks an admission revoked, ends the open LiveKit connections of
+// the device, and removes the device from the event room. Refresh stops at
+// once. The admission stays revoked when removal
 // fails. Revoke then returns an error that matches ErrRoomRemovalFailed
 // and wraps the cause. A repeated Revoke retries the removal.
 func (s *Service) Revoke(ctx context.Context, eventID, deviceID, admissionID string) error {
@@ -379,6 +385,7 @@ func (s *Service) markRevoked(eventID, deviceID, admissionID string) (Admission,
 	}
 	admission.Revoked = true
 	s.cfg.Store.PutAdmission(admission)
+	s.endSessions(deviceKey{eventID, deviceID})
 	if admission.RoomRemoved {
 		return admission, true, nil
 	}
@@ -857,8 +864,8 @@ func (s *Service) setSweepCursor(eventID, deviceID string) {
 	s.sweepCursors[eventID] = deviceID
 }
 
-// beginRemoval starts a pending removal when the stored admission for
-// the device is still the given one. The check and the start share one
+// beginRemoval starts a pending removal and ends the open connections of
+// the device when the stored admission is still the given one. The check and the start share one
 // locked step, so no approval can slip in between.
 func (s *Service) beginRemoval(admission Admission) bool {
 	s.mu.Lock()
@@ -867,7 +874,9 @@ func (s *Service) beginRemoval(admission Admission) bool {
 	if !ok || current.ID != admission.ID {
 		return false
 	}
-	s.pendingRemovals[deviceKey{admission.EventID, admission.DeviceID}]++
+	key := deviceKey{admission.EventID, admission.DeviceID}
+	s.pendingRemovals[key]++
+	s.endSessions(key)
 	return true
 }
 

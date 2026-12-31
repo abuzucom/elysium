@@ -7,10 +7,11 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.11.0] (2026-12-31)
+## [0.12.0] (2026-12-31)
 
 ### Added
 
+- Let phones reach LiveKit only through the event service.
 - Approve a guarded LiveKit entrance and a room check for revoked access.
 - Record the decisions on listening in the app.
 - Add the device key in the secure hardware of iOS and Android phones.
@@ -21,6 +22,7 @@ that entry.
 
 ### Changed
 
+- Require `-livekit-entrance-addr` for the listener API.
 - Bind every device signature to the venue authority certificate.
 - Require `-venue-ca-cert-file` for the listener API.
 - Check for fork pull requests in every review caller of this repository.

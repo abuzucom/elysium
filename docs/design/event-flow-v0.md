@@ -10,8 +10,8 @@ pull request merged on 2026-11-26. Both amendments are in effect.
 Amendment A3, approved by the active human on 2026-12-31, binds every
 device signature in flows 2 and 3 to the venue. The event service
 implements it. Amendment A4, approved by the active human on
-2026-12-31, corrects the token rules on revoked access. No code implements
-it yet.
+2026-12-31, corrects the token rules on revoked access. The event service
+implements it except rule 3.
 
 ## Purpose
 
@@ -160,8 +160,8 @@ without staff approval.
 
 ## Amendment A4: enforcement of revoked access
 
-Status: Approved by the active human on 2026-12-31. No code implements it
-yet.
+Status: Approved by the active human on 2026-12-31. The event service
+implements rules 1 and 2. No code implements rule 3 yet.
 
 ### Finding
 
