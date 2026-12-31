@@ -1,0 +1,86 @@
+---
+# adorno (UI), generay (time), and havel (privacy) from
+# abuzucom/agents-personas 1.1.0 review a pull request when a maintainer adds
+# a <persona>-scan-requested label. Only people with triage access or higher
+# can add a label. Each new push to a labeled pull request reviews again.
+# These checks stay optional in branch protection. foucault, euler, and
+# freeman run on every pull request from persona-review.yml.
+#
+# Removing the stop-requested label reviews again with every persona whose
+# scan label is on. Removing any other label starts nothing.
+#
+# pull_request_target runs this file from the base branch, so a pull request
+# cannot edit the caller. The engine reads the head as git objects and never
+# executes it. A review of a fork pull request fails before any job receives
+# the key.
+
+name: persona-review-labels
+
+"on":
+  pull_request_target:
+    types: [labeled, synchronize, unlabeled]
+
+concurrency:
+  group: persona-review-labels-${{ github.event.pull_request.number }}-${{ github.event.label.name || 'push' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  adorno:
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'adorno-scan-requested') &&
+      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested')
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+    uses: abuzucom/agents-personas/.github/workflows/adorno-ui-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6
+    with:
+      personas_ref: "4b2624956d78c5bdbc9c3c9671e514bb90273bb6"
+      # A fork head fails before any job receives the key.
+      same_repository_only: true
+      # A BLOCK verdict fails the check.
+      fail_on_block: true
+    secrets:
+      MODEL_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+
+  generay:
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'generay-scan-requested') &&
+      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested')
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+    uses: abuzucom/agents-personas/.github/workflows/generay-time-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6
+    with:
+      personas_ref: "4b2624956d78c5bdbc9c3c9671e514bb90273bb6"
+      # A fork head fails before any job receives the key.
+      same_repository_only: true
+      # A BLOCK verdict fails the check.
+      fail_on_block: true
+    secrets:
+      MODEL_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+
+  havel:
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'havel-scan-requested') &&
+      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested')
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+    uses: abuzucom/agents-personas/.github/workflows/havel-privacy-review.yml@4b2624956d78c5bdbc9c3c9671e514bb90273bb6
+    with:
+      personas_ref: "4b2624956d78c5bdbc9c3c9671e514bb90273bb6"
+      # A fork head fails before any job receives the key.
+      same_repository_only: true
+      # A BLOCK verdict fails the check.
+      fail_on_block: true
+      # Declare the regime scope, for example "eu, us". An empty value
+      # reviews the baseline classes alone and notes the unchecked regimes.
+      regimes: ""
+    secrets:
+      MODEL_API_KEY: ${{ secrets.OLLAMA_API_KEY }}

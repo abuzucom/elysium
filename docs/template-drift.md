@@ -35,9 +35,10 @@ with its copies, `scripts/`, `hooks/`, `skills/`, `tests/`, `broker/`,
 - `Makefile`, `sync-check.yml`, and `scripts/check_agent_prose_gate.py`
   leave out the two declined documents in their prose lists.
 - `.compliance-tree-exemptions.json` pins the label review workflow and the
-  stop notice of `abuzucom/agents-personas` 1.20.8. Both files follow in a
-  later pull request, because the gate reads its pins from `main`.
+  stop notice of `abuzucom/agents-personas` 1.20.8.
 - `.gitignore` keeps the local version and adds the gate folders.
+- `tests/test_persona_caller_guards.py` is a local test. It checks the
+  review callers of this repository.
 - `hook-coverage-baseline.json` is the template file. The tool refuses to
   write a baseline as root. Every file under `hooks/` matches the template.
 - `hooks/trusted-owners.txt` names `abuzucom`. The active human approved
