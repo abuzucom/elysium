@@ -1,9 +1,11 @@
 # Event service HTTP API contract, version 0
 
 Status: Approved v0 by the active human on 2026-12-24 with the resolved
-decisions below. No code implements it yet. Any change to a route, a
-field, a signed message, or an error code requires new approval
-(bootstrap section 5).
+decisions below. The event service implements that text. Any change to a
+route, a field, a signed message, or an error code requires new approval
+(bootstrap section 5). Amendment A1, approved by the active human on
+2026-12-31, adds the venue certificate route and binds the signatures to
+the venue. No code implements amendment A1 yet.
 
 ## Purpose
 
@@ -70,6 +72,8 @@ lands. No staff route reaches any network before then.
   a message, at most 128 bytes.
 - A message starts with an ASCII label and one zero byte. Each field
   follows as a 4-byte big-endian length and the field bytes.
+
+Amendment A1 replaces the messages in this table.
 
 | Purpose | Label | Fields in order |
 | --- | --- | --- |
@@ -346,3 +350,73 @@ JSON.
   compatible. Everything else moves to a new path prefix.
 - Each signed message label carries a version of its own. A label
   change is an incompatible change.
+
+## Amendment A1: venue certificate route and bound signatures
+
+Status: Approved by the active human on 2026-12-31.
+
+The join link (`docs/contracts/join-link-v0.md`) carries the fingerprint of
+the venue authority certificate. The app needs a place to download that
+certificate. A phone must also sign for one venue only. This amendment adds
+one route to the listener API and changes the three signed messages. No
+JSON field and no error code changes. It also replaces one resolved
+decision: the app no longer pins the public key of the authority. It
+checks the digest of the whole certificate.
+
+### Venue certificate route
+
+`GET /v0/venue-ca`
+
+The request has no body and no query string.
+
+| Response field | Type | Meaning |
+| --- | --- | --- |
+| `certificate` | base64url | DER encoding of the venue authority certificate, at most 4096 bytes |
+
+Status 200. The certificate is public. The route needs no signature.
+
+Rules for the event service:
+
+- A new flag, proposed as `-venue-ca-cert-file`, names a PEM file with
+  exactly one certificate authority certificate. The process refuses to
+  start with any other content, such as a server certificate or a chain.
+- The listener API always requires the flag, also over plain HTTP on a
+  loopback address. The process refuses to start without it.
+- With TLS, the process refuses to start when its own listener certificate
+  does not verify against that authority. A wrong file would otherwise lock
+  out every phone.
+- The process logs the fingerprint alone at startup, in the base64url form
+  of the link field `f`. Staff tools combine it with the event identifier
+  and the listener API address to build the join link.
+
+The route reads no request data and does no cryptographic work per call.
+It has no rate limit of its own. A flood of calls still uses connections of
+the listener API, like a flood of calls to any other route. The timeouts of
+the listener API bound each call.
+
+### Bound signatures
+
+The signed messages of version 0 name the event, but not the venue. A server
+between phone and event service could pass them on and receive a listener
+token (`docs/contracts/join-link-v0.md`). Each message gains the authority
+digest: the 32 raw bytes of the SHA-256 digest of the DER encoding of the
+venue authority certificate.
+
+| Purpose | Label | Fields in order |
+| --- | --- | --- |
+| Admission request | `elysium/admission-request/v1` | event identifier, authority digest, public key |
+| Challenge request | `elysium/challenge-request/v1` | event identifier, authority digest, public key, nonce |
+| Challenge answer | `elysium/session-challenge/v1` | event identifier, authority digest, challenge |
+
+- The app builds and signs all three messages. It uses the digest of the
+  certificate that it trusts.
+- To verify a signature, the event service rebuilds the same message with
+  the digest of its own `-venue-ca-cert-file`. It never reads the digest
+  from a request.
+- A signature for another authority or with a `v0` label fails as
+  `bad_signature`. The service accepts no `v0` label.
+- The path prefix stays `/v0`. An incompatible change normally needs a new
+  prefix. This change keeps it, because no deployed client exists.
+
+Amendment A3 of `docs/design/event-flow-v0.md` holds the matching change for
+flows 2 and 3. The admission core changes before the app uses the messages.
