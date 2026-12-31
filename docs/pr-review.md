@@ -76,8 +76,8 @@ The active human configures these items in GitHub settings:
 - A review starts when Immutable Compliance passes. It starts again when
   that workflow runs again, for example after an edit of the title.
 - A `BLOCK` verdict fails the check. `NEEDS-HUMAN` warns and ends neutral.
-- A review of a fork pull request fails before any job receives the key.
-  The guard sits in the callers of this repository.
+- No review starts for a fork pull request. The callers check the head
+  repository. The engine refuses a fork head as well.
 - `workflow_run` workflows run from the default branch. A change to the
   reviews takes effect after it reaches `main`.
 - The euler prescan skips `native/third_party/**`.
@@ -89,4 +89,6 @@ The active human configures these items in GitHub settings:
    digest of the label workflow from `main`. Update
    `.compliance-tree-exemptions.json` in an earlier pull request.
 3. Add a job for every persona that the new commit adds.
-4. Record the new pin in `docs/decisions.md`.
+4. Update `tests/test_persona_caller_guards.py` when a caller or a job
+   condition changes.
+5. Record the new pin in `docs/decisions.md`.

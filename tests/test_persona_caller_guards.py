@@ -13,8 +13,15 @@ ENGINE_PREFIX = "abuzucom/agents-personas/.github/workflows/"
 COMMIT = re.compile(r"\A[0-9a-f]{40}\Z")
 LABEL_CONDITION = (
     "contains(github.event.pull_request.labels.*.name, '{name}-scan-requested') && "
-    "(github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested')"
+    "(github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested') && "
+    "github.event.pull_request.head.repo.full_name == github.repository"
 )
+ALWAYS_CONDITION = (
+    "github.event.workflow_run.event == 'pull_request_target' && "
+    "github.event.workflow_run.conclusion == 'success' && "
+    "github.event.workflow_run.head_repository.full_name == github.repository"
+)
+LABEL_EVENTS = {"pull_request_target": {"types": ["labeled", "synchronize", "unlabeled"]}}
 EXPECTED_CHECKS = {
     "persona-review.yml": {"foucault", "euler", "freeman"},
     "persona-review-labels.yml": {"adorno", "generay", "havel"},
@@ -68,6 +75,18 @@ class PersonaCallerGuardTest(unittest.TestCase):
             with self.subTest(job=job_name):
                 condition = " ".join(job["if"].split())
                 self.assertEqual(condition, LABEL_CONDITION.format(name=job_name))
+
+    def test_always_callers_match_condition(self):
+        for file_name, job_name, job in review_callers():
+            if file_name != "persona-review.yml":
+                continue
+            with self.subTest(job=job_name):
+                self.assertEqual(" ".join(job["if"].split()), ALWAYS_CONDITION)
+
+    def test_label_workflow_events(self):
+        document = yaml.safe_load(
+            (WORKFLOWS / "persona-review-labels.yml").read_text(encoding="utf-8"))
+        self.assertEqual(document["on"], LABEL_EVENTS)
 
     def test_stop_notice_condition(self):
         document = yaml.safe_load(

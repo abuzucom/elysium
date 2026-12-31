@@ -1,6 +1,6 @@
 ---
 # adorno (UI), generay (time), and havel (privacy) from
-# abuzucom/agents-personas 1.1.0 review a pull request when a maintainer adds
+# abuzucom/agents-personas 1.20.8 review a pull request when a maintainer adds
 # a <persona>-scan-requested label. Only people with triage access or higher
 # can add a label. Each new push to a labeled pull request reviews again.
 # These checks stay optional in branch protection. foucault, euler, and
@@ -11,8 +11,8 @@
 #
 # pull_request_target runs this file from the base branch, so a pull request
 # cannot edit the caller. The engine reads the head as git objects and never
-# executes it. A review of a fork pull request fails before any job receives
-# the key.
+# executes it. No review starts for a fork pull request. The engine refuses a
+# fork head as well.
 
 name: persona-review-labels
 
@@ -31,7 +31,8 @@ jobs:
   adorno:
     if: >-
       contains(github.event.pull_request.labels.*.name, 'adorno-scan-requested') &&
-      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested')
+      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested') &&
+      github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       checks: write
       contents: read
@@ -49,7 +50,8 @@ jobs:
   generay:
     if: >-
       contains(github.event.pull_request.labels.*.name, 'generay-scan-requested') &&
-      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested')
+      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested') &&
+      github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       checks: write
       contents: read
@@ -67,7 +69,8 @@ jobs:
   havel:
     if: >-
       contains(github.event.pull_request.labels.*.name, 'havel-scan-requested') &&
-      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested')
+      (github.event.action != 'unlabeled' || github.event.label.name == 'stop-requested') &&
+      github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       checks: write
       contents: read
