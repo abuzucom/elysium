@@ -202,6 +202,17 @@ void main() {
     expect((venue.connects, venue.admissions), (1, 1));
   });
 
+  flow('a consent counts only for the address on the screen', (tester) async {
+    controller.open(testLink);
+    final shown = (controller.state as JoinConfirming).link;
+    controller.open(testLink.replaceFirst('events.', 'other.'));
+    await controller.confirm(shown);
+    await tester.pump();
+
+    expect(venue.connects, 0);
+    expect(controller.state, isA<JoinConfirming>().having((s) => s.link.address, 'address', 'other.venue.test:8443'));
+  });
+
   flow('runs one check at a time', (tester) async {
     await startWaiting(tester);
     venue.hold = Completer();
