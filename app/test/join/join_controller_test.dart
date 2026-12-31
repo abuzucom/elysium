@@ -89,7 +89,7 @@ void main() {
 
   Future<JoinWaiting> startWaiting(WidgetTester tester) async {
     controller.open(testLink);
-    unawaited(controller.confirm());
+    unawaited(controller.confirm((controller.state as JoinConfirming).link));
     await tester.pump();
     return controller.state as JoinWaiting;
   }
@@ -229,7 +229,7 @@ void main() {
     unawaited(controller.checkNow());
     await tester.pump();
     controller.open(testLink.replaceFirst('events.', 'other.'));
-    unawaited(controller.confirm());
+    unawaited(controller.confirm((controller.state as JoinConfirming).link));
     await tester.pump();
 
     expect((controller.state as JoinWaiting).canCheck, isTrue);
@@ -252,13 +252,25 @@ void main() {
 
   flow('a second confirmation sends nothing', (tester) async {
     controller.open(testLink);
-    unawaited(controller.confirm());
-    unawaited(controller.confirm());
+    final link = (controller.state as JoinConfirming).link;
+    unawaited(controller.confirm(link));
+    unawaited(controller.confirm(link));
     await tester.pump();
-    unawaited(controller.confirm());
+    unawaited(controller.confirm(link));
     await tester.pump();
 
     expect((venue.connects, venue.admissions), (1, 1));
+  });
+
+  flow('a consent counts only for the address on the screen', (tester) async {
+    controller.open(testLink);
+    final shown = (controller.state as JoinConfirming).link;
+    controller.open(testLink.replaceFirst('events.', 'other.'));
+    await controller.confirm(shown);
+    await tester.pump();
+
+    expect(venue.connects, 0);
+    expect(controller.state, isA<JoinConfirming>().having((s) => s.link.address, 'address', 'other.venue.test:8443'));
   });
 
   flow('runs one check at a time', (tester) async {
@@ -402,7 +414,7 @@ void main() {
     flow('names $error at the start', (tester) async {
       venue.connection = error;
       controller.open(testLink);
-      unawaited(controller.confirm());
+      unawaited(controller.confirm((controller.state as JoinConfirming).link));
       expect(controller.state, isA<JoinConnecting>());
       await tester.pump();
 
@@ -414,7 +426,7 @@ void main() {
   flow('names a rate limit of the admission request', (tester) async {
     venue.receipt = const EventApiException(EventError.rateLimited, Duration(seconds: 60));
     controller.open(testLink);
-    unawaited(controller.confirm());
+    unawaited(controller.confirm((controller.state as JoinConfirming).link));
     await tester.pump();
 
     expect(controller.state, idleWith(JoinProblem.busy));
@@ -423,7 +435,7 @@ void main() {
   flow('offers the same link again after a problem', (tester) async {
     venue.connection = const VenueUnreachableException();
     controller.open(testLink);
-    unawaited(controller.confirm());
+    unawaited(controller.confirm((controller.state as JoinConfirming).link));
     await tester.pump();
     controller.retry();
 
@@ -441,7 +453,7 @@ void main() {
   flow('a cancelled flow ignores late answers', (tester) async {
     venue.hold = Completer();
     controller.open(testLink);
-    unawaited(controller.confirm());
+    unawaited(controller.confirm((controller.state as JoinConfirming).link));
     await tester.pump();
     controller.cancel();
     venue.hold!.complete();
@@ -463,7 +475,7 @@ void main() {
   flow('a dispose during a call causes no error', (tester) async {
     venue.hold = Completer();
     final other = JoinController(connect: venue.connect, now: () => Duration.zero)..open(testLink);
-    unawaited(other.confirm());
+    unawaited(other.confirm((other.state as JoinConfirming).link));
     other.dispose();
     venue.hold!.complete();
     await tester.pump();

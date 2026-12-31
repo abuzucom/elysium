@@ -41,7 +41,7 @@ void main() {
     addTearDown(controller.dispose);
 
     controller.open('elysium://join?v=0&e=$testEventId&a=127.0.0.1:${server.port}&f=${encodeBinary(venue.digest)}');
-    await controller.confirm();
+    await controller.confirm((controller.state as JoinConfirming).link);
     expect(controller.state, isA<JoinWaiting>().having((s) => s.code, 'code', '012345'));
     await controller.checkNow();
     expect(controller.state, isA<JoinWaiting>().having((s) => s.problem, 'problem', null));

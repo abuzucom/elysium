@@ -1,8 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'join_controller.dart';
+import 'join_link.dart';
 
 const _codeGroup = 3;
+
+/// How long the consent stays locked after another address replaced the one
+/// on the screen.
+const _changedAddressLock = Duration(seconds: 1);
 
 /// The text that tells the listener what went wrong and what helps.
 String problemText(JoinProblem problem) => switch (problem) {
@@ -49,7 +56,7 @@ class JoinScreen extends StatelessWidget {
                   onRetry: link == null ? null : controller.retry,
                 ),
                 JoinConfirming(:final link) => _ConfirmStep(
-                  address: link.address,
+                  link: link,
                   onConfirm: controller.confirm,
                   onCancel: controller.cancel,
                 ),
@@ -155,22 +162,47 @@ class _LinkStepState extends State<_LinkStep> {
   }
 }
 
-class _ConfirmStep extends StatelessWidget {
-  const _ConfirmStep({required this.address, required this.onConfirm, required this.onCancel});
+class _ConfirmStep extends StatefulWidget {
+  const _ConfirmStep({required this.link, required this.onConfirm, required this.onCancel});
 
-  final String address;
-  final VoidCallback onConfirm;
+  final JoinLink link;
+  final ValueChanged<JoinLink> onConfirm;
   final VoidCallback onCancel;
 
   @override
+  State<_ConfirmStep> createState() => _ConfirmStepState();
+}
+
+class _ConfirmStepState extends State<_ConfirmStep> {
+  Timer? _lock;
+
+  /// Another app can send a link while the listener reaches for the button.
+  /// The lock gives the listener time to see the new address.
+  @override
+  void didUpdateWidget(_ConfirmStep oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.link, widget.link)) {
+      _lock?.cancel();
+      _lock = Timer(_changedAddressLock, () => setState(() => _lock = null));
+    }
+  }
+
+  @override
+  void dispose() {
+    _lock?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final link = widget.link;
     return _Step(
       title: 'Connect to this venue?',
       children: [
-        Text(address, style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
+        Text(link.address, style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
         const Text('Continue only with a code from the staff of the venue.', textAlign: TextAlign.center),
-        FilledButton(onPressed: onConfirm, child: const Text('Connect')),
-        TextButton(onPressed: onCancel, child: const Text('Cancel')),
+        FilledButton(onPressed: _lock == null ? () => widget.onConfirm(link) : null, child: const Text('Connect')),
+        TextButton(onPressed: widget.onCancel, child: const Text('Cancel')),
       ],
     );
   }

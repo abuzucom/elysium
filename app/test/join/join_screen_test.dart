@@ -48,6 +48,26 @@ void main() {
     expect(find.textContaining('secret'), findsNothing);
   });
 
+  testWidgets('locks the consent while the address changes', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    controller.open(testLink.replaceFirst('events.', 'other.'));
+    // The tap reaches the screen that still shows the old address.
+    await tester.tap(find.text('Connect'));
+    await tester.pump();
+    expect(venue.connects, 0);
+
+    expect(find.text('other.venue.test:8443'), findsOneWidget);
+    await tap(tester, 'Connect');
+    await tester.pump(const Duration(milliseconds: 900));
+    await tap(tester, 'Connect');
+    expect(venue.connects, 0);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tap(tester, 'Connect');
+    expect(venue.connects, 1);
+    controller.cancel();
+  });
+
   testWidgets('cancel at the address connects nowhere', (tester) async {
     await show(tester);
     await paste(tester, testLink);
@@ -137,7 +157,7 @@ void main() {
     controller.open(testLink);
     await tester.pump();
     expect(tester.takeException(), isNull);
-    unawaited(controller.confirm());
+    unawaited(controller.confirm((controller.state as JoinConfirming).link));
     await tester.pump();
     await tester.pump();
 

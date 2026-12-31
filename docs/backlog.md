@@ -596,7 +596,8 @@ These Gate 0 findings remain unverified.
   60 seconds, the length of every rate window of the event service.
 - A phone that already has access sends a new admission request when it
   opens the link again. The first check then succeeds without staff.
-- A new join link replaces the current step without a question.
+- A new join link replaces the current step without a question. A link that
+  replaces another address locks the consent for one second.
 - The Android activity keeps the launch mode `singleTop`. Whether a camera
   app opens a second copy of the app needs a check on a real phone.
 - iOS asks for access to the local network at the first connection. A

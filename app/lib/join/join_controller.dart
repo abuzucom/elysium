@@ -119,10 +119,12 @@ class JoinController extends ChangeNotifier {
     }
   }
 
-  /// Connects to the venue after the listener confirmed its address.
-  Future<void> confirm() async {
+  /// Connects to the venue after the listener confirmed the address of
+  /// [shown]. Another link may have arrived since the screen drew it. The
+  /// consent then does not count.
+  Future<void> confirm(JoinLink shown) async {
     final state = _state;
-    if (state is! JoinConfirming) {
+    if (state is! JoinConfirming || !identical(state.link, shown)) {
       return;
     }
     final link = state.link;
