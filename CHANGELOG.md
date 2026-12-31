@@ -11,7 +11,7 @@ that entry.
 
 ### Added
 
-- Propose a guarded LiveKit entrance and a room check for revoked access.
+- Approve a guarded LiveKit entrance and a room check for revoked access.
 - Record the decisions on listening in the app.
 - Add the device key in the secure hardware of iOS and Android phones.
 - Approve the device key contract.

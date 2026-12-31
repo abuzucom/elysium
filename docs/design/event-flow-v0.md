@@ -9,8 +9,9 @@ limits. Its pull request merged on 2026-11-18. Amendment A2
 pull request merged on 2026-11-26. Both amendments are in effect.
 Amendment A3, approved by the active human on 2026-12-31, binds every
 device signature in flows 2 and 3 to the venue. The event service
-implements it. Amendment A4 at the end is a proposal and awaits approval.
-It corrects the token rules on revoked access.
+implements it. Amendment A4, approved by the active human on
+2026-12-31, corrects the token rules on revoked access. No code implements
+it yet.
 
 ## Purpose
 
@@ -157,10 +158,10 @@ without staff approval.
 | Retention | The organizer sets retention per event for invitation digests and admission records. Default 7 days after the event, maximum 30 days |
 | Admission requests | Open requests expire after 60 minutes. At most 10 requests per minute per source address |
 
-## Amendment A4 (proposal): enforcement of revoked access
+## Amendment A4: enforcement of revoked access
 
-Status: Proposed on 2026-12-31. The active human chose the approach on that
-date. The text awaits approval. No code implements it yet.
+Status: Approved by the active human on 2026-12-31. No code implements it
+yet.
 
 ### Finding
 

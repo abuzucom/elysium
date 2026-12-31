@@ -6,7 +6,8 @@ route, a field, a signed message, or an error code requires new approval
 (bootstrap section 5). Amendment A1, approved by the active human on
 2026-12-31, adds the venue certificate route and binds the signatures to
 the venue. The event service implements it. The app holds a client for it.
-Amendment A2 at the end is a proposal and awaits approval.
+Amendment A2, approved by the active human on 2026-12-31, adds the guarded
+LiveKit entrance. No code implements it yet.
 
 ## Purpose
 
@@ -422,10 +423,10 @@ venue authority certificate.
 Amendment A3 of `docs/design/event-flow-v0.md` holds the matching change for
 flows 2 and 3.
 
-## Amendment A2 (proposal): guarded LiveKit entrance
+## Amendment A2: guarded LiveKit entrance
 
-Status: Proposed on 2026-12-31. The text awaits approval. No code implements
-it yet.
+Status: Approved by the active human on 2026-12-31. No code implements it
+yet.
 
 Amendment A4 of `docs/design/event-flow-v0.md` holds the reasons and the
 rules. This amendment changes the interface of the event service.
@@ -436,7 +437,7 @@ rules. This amendment changes the interface of the event service.
 | --- | --- | --- | --- |
 | LiveKit entrance | VLAN 10 | `GET /rtc`, `GET /rtc/validate` | TLS 1.3 with the certificate of the listener API. Plain HTTP only on a loopback address |
 
-- A new flag, proposed as `-livekit-entrance-addr`, starts the entrance. The
+- A new flag, `-livekit-entrance-addr`, starts the entrance. The
   listener API requires it. The process refuses to start with the listener
   API alone.
 - The entrance forwards to the server that `-livekit-url` names.
