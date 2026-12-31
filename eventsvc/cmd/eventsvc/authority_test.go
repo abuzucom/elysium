@@ -254,6 +254,54 @@ func TestListenerServerRefusesUntrustedCertificate(t *testing.T) {
 	}
 }
 
+// expiredVenue returns a venue whose authority ended an hour ago.
+func expiredVenue(t *testing.T) testVenue {
+	t.Helper()
+	key := newTestKey(t)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "expired venue authority"},
+		NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-time.Hour),
+		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
+	}
+	certificate := signTestCertificate(t, template, template, key, key)
+	return testVenue{key: key, certificate: certificate, caFile: writeTestPEM(t, certificate.Raw)}
+}
+
+// A valid listener certificate does not help phones when the authority
+// behind it has expired.
+func TestVerifyServerRefusesExpiredAuthority(t *testing.T) {
+	venue := expiredVenue(t)
+	leaf, _ := venue.serverCertificate(t, x509.ExtKeyUsageServerAuth)
+	err := venueAuthority{certificate: venue.certificate}.verifyServer([][]byte{leaf.Raw})
+	if err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("error %v, want a refusal that names the expiry", err)
+	}
+}
+
+// A zero fingerprint in the log would look like a usable join link.
+func TestRunWithoutListenerLogsNoFingerprint(t *testing.T) {
+	logs := newSyncBuffer()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	args := append(validArgs(writeSecret(t, testSecret, 0o600)), "-staff-addr", "127.0.0.1:0")
+	go func() { done <- run(ctx, args, logs) }()
+	waitForAddr(t, logs, staffStartedAddr)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v after cancellation, want nil", err)
+	}
+	if strings.Contains(logs.String(), "fingerprint") {
+		t.Fatalf("a process without a venue authority logs a fingerprint:\n%s", logs.String())
+	}
+}
+
+func TestLoadVenueAuthorityRefusesExpired(t *testing.T) {
+	_, err := loadVenueAuthority(config{venueCAFile: expiredVenue(t).caFile})
+	if err == nil || !strings.Contains(err.Error(), "not valid at") {
+		t.Fatalf("error %v, want a refusal that names the validity", err)
+	}
+}
+
 // A venue may keep its authority key offline and sign server
 // certificates with an intermediate.
 func TestVerifyServerAcceptsIntermediate(t *testing.T) {

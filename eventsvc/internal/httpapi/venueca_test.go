@@ -42,6 +42,16 @@ func TestVenueCARouteReturnsCertificate(t *testing.T) {
 	}
 }
 
+// The route reads no request data, so a query must not change the answer.
+func TestVenueCARouteIgnoresQuery(t *testing.T) {
+	f := newFixture(t)
+	plain := f.do(t, call{method: http.MethodGet, path: testVenueCAPath})
+	query := f.do(t, call{method: http.MethodGet, path: testVenueCAPath + "?certificate=injected"})
+	if query.Code != http.StatusOK || query.Body.String() != plain.Body.String() {
+		t.Fatalf("answer with a query: status %d, body %s, want %s", query.Code, query.Body, plain.Body)
+	}
+}
+
 func TestVenueCARouteRefusals(t *testing.T) {
 	f := newFixture(t)
 	response := f.do(t, call{method: http.MethodPost, path: testVenueCAPath, body: map[string]string{}})

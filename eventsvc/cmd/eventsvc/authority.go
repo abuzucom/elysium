@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/abuzucom/elysium/common/startupfile"
 	"github.com/abuzucom/elysium/eventsvc/internal/admission"
@@ -77,6 +78,12 @@ func parseAuthority(content []byte) (*x509.Certificate, error) {
 	}
 	if !certificate.BasicConstraintsValid || !certificate.IsCA || certificate.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return nil, errors.New("certificate is not a certificate authority")
+	}
+	// The TLS check below covers the validity as well. A loopback start
+	// without TLS skips that check.
+	now := time.Now()
+	if now.Before(certificate.NotBefore) || now.After(certificate.NotAfter) {
+		return nil, fmt.Errorf("certificate is not valid at %s, the time of the system clock", now.UTC().Format(time.RFC3339))
 	}
 	return certificate, nil
 }
