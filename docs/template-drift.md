@@ -39,6 +39,8 @@ with its copies, `scripts/`, `hooks/`, `skills/`, `tests/`, `broker/`,
 - `.gitignore` keeps the local version and adds the gate folders.
 - `tests/test_persona_caller_guards.py` is a local test. It checks the
   review callers of this repository.
+- `tests/test_app_native_tests.py` is a local test. It checks that CI runs
+  the native tests of the app.
 - `hook-coverage-baseline.json` is the template file. The tool refuses to
   write a baseline as root. Every file under `hooks/` matches the template.
 - `hooks/trusted-owners.txt` names `abuzucom`. The active human approved

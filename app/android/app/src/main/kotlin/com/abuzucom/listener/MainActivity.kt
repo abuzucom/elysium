@@ -7,5 +7,6 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         NativeAudioBridge.register(flutterEngine.dartExecutor.binaryMessenger)
+        DeviceKeyBridge.register(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 }
