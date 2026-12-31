@@ -5,7 +5,7 @@ decisions below. The event service implements that text. Any change to a
 route, a field, a signed message, or an error code requires new approval
 (bootstrap section 5). Amendment A1, approved by the active human on
 2026-12-31, adds the venue certificate route and binds the signatures to
-the venue. The event service implements it. No app uses it yet.
+the venue. The event service implements it. The app holds a client for it.
 
 ## Purpose
 

@@ -10,12 +10,15 @@ and audio never flows through Dart (D-013).
   unpatched WebRTC 150.7871.04
 - Minimum platforms: Android 8.0 (API 26), iOS 15
 
-Joining an event stays disabled until the Gate 5 admission and session flow
-exists (`docs/design/event-flow-v0.md`).
+`lib/join` reads the join link, downloads the venue certificate, and calls
+the event service (`docs/contracts/join-link-v0.md`,
+`docs/contracts/event-api-v0.md`). No screen uses it yet, so joining stays
+disabled. The device key needs native code, which does not exist yet.
 
 ## Checks
 
-Run from this directory:
+Run from this directory. The tests in `test/join` need `openssl` on the path.
+They create certificates in a temporary directory.
 
 - `flutter analyze`
 - `flutter test`
