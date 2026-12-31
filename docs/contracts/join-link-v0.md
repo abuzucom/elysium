@@ -62,9 +62,11 @@ the listener before it connects. It never logs the link.
 3. The app reads at most 8192 bytes of the response within 5 seconds.
 4. The app computes the SHA-256 digest of the received certificate. A
    digest other than `f` ends the attempt. The app offers no way around
-   the check.
-5. The app closes the connection. Every later connection trusts only that
-   certificate. The rule covers the listener API and LiveKit. The app
+   the check and tries no other address. Its message differs from the one
+   for a network fault.
+5. The app closes the connection. The certificate becomes the only trust
+   anchor. Every later connection accepts only a server certificate that
+   chains to it. The rule covers the listener API and LiveKit. The app
    learns the LiveKit address from the token response. The trust store of
    the phone plays no part.
 6. The app keeps the certificate together with the event. A later start
@@ -75,7 +77,8 @@ checks the server certificate in full, including the host name. That check
 compares the certificate
 dates with the phone clock, because the TLS library of the app offers no
 other clock. A phone with a wrong date therefore passes the download and
-fails at the next connection. The app names the wrong date as a possible cause. Token
+fails at the next connection. The app names the wrong date as a possible
+cause. It offers a new attempt after the listener corrects the date. Token
 expiry and admission still use venue time only.
 
 ## Waiting for approval
@@ -83,16 +86,18 @@ expiry and admission still use venue time only.
 - After the admission request, the app asks for a challenge every
   15 seconds. The answer `no_admission` means that the listener still
   waits.
-- A "Check now" button starts one extra check. It stays disabled for
-  5 seconds after each check.
+- A "Check now" button starts a check at once. Each check restarts the
+  15 seconds.
+- The app sends at most 5 checks within any 60 seconds, button included. The
+  button stays disabled while a check runs or no check is left.
 - A 429 answer stops all checks for the time in `Retry-After`.
 - The waiting ends with `expires_in_s` of the admission request. The app
   then offers a new request.
 - The app checks only while it is visible.
 
 Each early check counts as a failed challenge request. The event service
-allows 10 of them per minute and source address. Regular checks use 4 of
-them. Two phones behind one address still fit, three do not. The network
+allows 10 of them per minute and source address. One phone uses at most 5 of
+them. Two phones behind one address always fit, three may not. The network
 design gives each phone its own address.
 
 ## Security notes
