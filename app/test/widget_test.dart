@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:listener/main.dart';
 
-import 'join/join_controller_test.dart' show FakeVenue, testLink;
+import 'join/fake_venue.dart';
+import 'listen/fake_player.dart';
 
 void main() {
   late FakeVenue venue;
@@ -24,7 +25,7 @@ void main() {
   Finder address() => find.text('events.venue.test:8443');
 
   testWidgets('home screen shows the app name and not-joined status', (tester) async {
-    await tester.pumpWidget(ListenerApp(connect: venue.connect));
+    await tester.pumpWidget(ListenerApp(connect: venue.connect, newPlayer: FakePlayers().create));
 
     expect(find.text('Elysium'), findsOneWidget);
     expect(find.text('Not joined to an event'), findsOneWidget);
@@ -33,7 +34,7 @@ void main() {
   testWidgets('a link that starts the app waits for the consent', (tester) async {
     tester.platformDispatcher.defaultRouteNameTestValue = testLink;
     addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
-    await tester.pumpWidget(ListenerApp(connect: venue.connect));
+    await tester.pumpWidget(ListenerApp(connect: venue.connect, newPlayer: FakePlayers().create));
 
     expect(address(), findsOneWidget);
     expect(venue.connects, 0);
@@ -41,7 +42,7 @@ void main() {
   });
 
   testWidgets('a link that reaches the running app waits for the consent', (tester) async {
-    await tester.pumpWidget(ListenerApp(connect: venue.connect));
+    await tester.pumpWidget(ListenerApp(connect: venue.connect, newPlayer: FakePlayers().create));
     await pushLink(tester, testLink);
 
     expect(address(), findsOneWidget);
@@ -51,7 +52,7 @@ void main() {
 
   testWidgets('leads from an app link to the admission', (tester) async {
     venue.challenge = Uint8List(32);
-    await tester.pumpWidget(ListenerApp(connect: venue.connect));
+    await tester.pumpWidget(ListenerApp(connect: venue.connect, newPlayer: FakePlayers().create));
     await pushLink(tester, testLink);
     for (final label in ['Connect', 'Check now']) {
       await tester.tap(find.text(label));
@@ -64,7 +65,7 @@ void main() {
   });
 
   testWidgets('ignores a route that is no join link', (tester) async {
-    await tester.pumpWidget(ListenerApp(connect: venue.connect));
+    await tester.pumpWidget(ListenerApp(connect: venue.connect, newPlayer: FakePlayers().create));
     await pushLink(tester, '/settings');
 
     expect(find.byType(TextField), findsOneWidget);
@@ -74,7 +75,11 @@ void main() {
   testWidgets('checks for the approval only while the app is visible', (tester) async {
     final start = tester.binding.clock.now();
     await tester.pumpWidget(
-      ListenerApp(connect: venue.connect, now: () => tester.binding.clock.now().difference(start)),
+      ListenerApp(
+        connect: venue.connect,
+        newPlayer: FakePlayers().create,
+        now: () => tester.binding.clock.now().difference(start),
+      ),
     );
     await pushLink(tester, testLink);
     await tester.tap(find.text('Connect'));

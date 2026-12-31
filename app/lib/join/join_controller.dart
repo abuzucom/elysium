@@ -2,10 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import 'device_key.dart';
 import 'event_client.dart';
-import 'join_exceptions.dart';
 import 'join_link.dart';
+import 'join_problem.dart';
 import 'join_service.dart';
 
 // Waiting rules of docs/contracts/join-link-v0.md.
@@ -15,24 +14,6 @@ const _maxChecksPerWindow = 5;
 
 /// Every rate window of the event service lasts 60 seconds.
 const _defaultPause = Duration(seconds: 60);
-
-/// Why the join flow stopped or stalls. The screen names each one.
-enum JoinProblem {
-  brokenLink,
-  updateNeeded,
-  unreachable,
-  certificate,
-  wrongVenue,
-  unsupportedPhone,
-  lockedPhone,
-  unknownEvent,
-  revoked,
-  eventEnded,
-  requestExpired,
-  busy,
-  notReady,
-  failed,
-}
 
 /// Problems that can end without the listener. The waiting goes on.
 const _temporaryProblems = {JoinProblem.unreachable, JoinProblem.lockedPhone, JoinProblem.busy, JoinProblem.notReady};
@@ -79,8 +60,9 @@ class JoinWaiting extends JoinState {
 
 /// Staff approved this phone, and the app holds a listener token.
 class JoinAdmitted extends JoinState {
-  const JoinAdmitted(this.token);
+  const JoinAdmitted(this.service, this.token);
 
+  final JoinService service;
   final ListenerToken token;
 }
 
@@ -119,10 +101,12 @@ class JoinController extends ChangeNotifier {
     }
   }
 
-  /// Connects to the venue after the listener confirmed its address.
-  Future<void> confirm() async {
+  /// Connects to the venue after the listener confirmed the address of
+  /// [shown]. Another link may have arrived since the screen drew it. The
+  /// consent then does not count.
+  Future<void> confirm(JoinLink shown) async {
     final state = _state;
-    if (state is! JoinConfirming) {
+    if (state is! JoinConfirming || !identical(state.link, shown)) {
       return;
     }
     final link = state.link;
@@ -148,7 +132,7 @@ class JoinController extends ChangeNotifier {
       _continueWaiting();
     } on Exception catch (error) {
       if (flow == _flow) {
-        _end(_problemOf(error), link);
+        _end(joinProblemOf(error), link);
       }
     }
   }
@@ -223,14 +207,14 @@ class JoinController extends ChangeNotifier {
       final token = await waiting.service.requestToken(await waiting.service.requestChallenge());
       if (flow == _flow) {
         _stop();
-        _publish(JoinAdmitted(token));
+        _publish(JoinAdmitted(waiting.service, token));
       }
       return;
     } on EventApiException catch (error) {
-      problem = error.error == EventError.noAdmission ? null : _problemOf(error);
+      problem = error.error == EventError.noAdmission ? null : joinProblemOf(error);
       pause = problem == JoinProblem.busy ? error.retryAfter ?? _defaultPause : null;
     } on Exception catch (error) {
-      problem = _problemOf(error);
+      problem = joinProblemOf(error);
     }
     if (flow != _flow) {
       return;
@@ -330,30 +314,3 @@ class _Waiting {
     nextCheck = _later(regular, limit.available);
   }
 }
-
-JoinProblem _problemOf(Exception error) => switch (error) {
-  VenueUnreachableException() => JoinProblem.unreachable,
-  VenueCertificateException() => JoinProblem.certificate,
-  VenueFingerprintException() => JoinProblem.wrongVenue,
-  DeviceKeyException(error: DeviceKeyError.unsupported) => JoinProblem.unsupportedPhone,
-  DeviceKeyException(error: DeviceKeyError.locked) => JoinProblem.lockedPhone,
-  EventApiException(:final error) => _problemOfCode(error),
-  _ => JoinProblem.failed,
-};
-
-JoinProblem _problemOfCode(EventError error) => switch (error) {
-  EventError.unknownEvent => JoinProblem.unknownEvent,
-  EventError.revoked => JoinProblem.revoked,
-  EventError.admissionExpired => JoinProblem.eventEnded,
-  EventError.rateLimited || EventError.challengeRateLimited || EventError.challengeFailures => JoinProblem.busy,
-  // A used challenge or nonce needs a new one. The next check brings it.
-  EventError.challengeInvalid ||
-  EventError.challengeReplayed ||
-  EventError.internal ||
-  EventError.tooManyOpenRequests ||
-  EventError.tooManyChallenges ||
-  EventError.codeSpaceExhausted ||
-  EventError.venueTimeUnavailable ||
-  EventError.clockOffset => JoinProblem.notReady,
-  _ => JoinProblem.failed,
-};

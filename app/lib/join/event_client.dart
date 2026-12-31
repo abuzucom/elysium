@@ -118,6 +118,7 @@ class EventClient implements JoinService {
       EventClient(link: link, authority: await VenueAuthority.download(link), key: key);
 
   final JoinLink link;
+  @override
   final VenueAuthority authority;
   final DeviceKey key;
   final Duration timeout;

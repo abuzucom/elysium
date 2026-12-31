@@ -5,21 +5,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:listener/join/join_controller.dart';
+import 'package:listener/join/join_problem.dart';
+import 'package:listener/join/event_client.dart';
 import 'package:listener/join/join_exceptions.dart';
 import 'package:listener/join/join_screen.dart';
+import 'package:listener/join/step_widgets.dart';
+import 'package:listener/listen/listening_step.dart';
+import 'package:listener/listen/program_player.dart';
 
-import 'join_controller_test.dart' show FakeVenue, testLink;
+import '../listen/fake_player.dart';
+import 'fake_venue.dart';
 
 void main() {
   late FakeVenue venue;
   late JoinController controller;
+  late FakePlayers players;
 
   Future<void> show(WidgetTester tester) async {
     venue = FakeVenue();
+    players = FakePlayers();
     final start = tester.binding.clock.now();
     controller = JoinController(connect: venue.connect, now: () => tester.binding.clock.now().difference(start));
     addTearDown(controller.dispose);
-    await tester.pumpWidget(MaterialApp(home: JoinScreen(controller: controller)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: JoinScreen(
+          controller: controller,
+          buildListening: (admitted, onLeave) =>
+              ListeningStep(admitted: admitted, newPlayer: players.create, onLeave: onLeave),
+        ),
+      ),
+    );
   }
 
   Future<void> tap(WidgetTester tester, String label) async {
@@ -46,6 +62,69 @@ void main() {
     await tap(tester, 'Check now');
     expect(find.text('Staff approved this phone'), findsOneWidget);
     expect(find.textContaining('secret'), findsNothing);
+  });
+
+  testWidgets('plays, stops, and leaves the program', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    await tap(tester, 'Connect');
+    venue.approve();
+    await tap(tester, 'Check now');
+    expect(players.created, isEmpty);
+
+    await tap(tester, 'Play');
+    expect(find.text('Waiting for the program'), findsOneWidget);
+    final player = players.created.single..emit(const ProgramChanged(isAudible: true));
+    await tester.pump();
+    expect(find.text('The program is playing'), findsOneWidget);
+    player.emit(const ConnectionChanged(isReconnecting: true));
+    await tester.pump();
+    expect(find.textContaining('tries again'), findsOneWidget);
+
+    await tap(tester, 'Stop');
+    expect(find.text('Play'), findsOneWidget);
+    await tap(tester, 'Play');
+    await tap(tester, 'Leave');
+    expect(find.byType(TextField), findsOneWidget);
+    expect(players.created.map((player) => player.stops), [1, 1]);
+  });
+
+  testWidgets('offers no new start after a revocation', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    await tap(tester, 'Connect');
+    venue.approve();
+    await tap(tester, 'Check now');
+    await tap(tester, 'Play');
+    venue.challenge = const EventApiException(EventError.revoked, null);
+    players.created.single.emit(const PlayerEnded(PlayerEnd.removed));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text(problemText(JoinProblem.revoked)), findsOneWidget);
+    expect(find.text('Play'), findsNothing);
+    await tap(tester, 'Leave');
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('locks the consent while the address changes', (tester) async {
+    await show(tester);
+    await paste(tester, testLink);
+    controller.open(testLink.replaceFirst('events.', 'other.'));
+    // The tap reaches the screen that still shows the old address.
+    await tester.tap(find.text('Connect'));
+    await tester.pump();
+    expect(venue.connects, 0);
+
+    expect(find.text('other.venue.test:8443'), findsOneWidget);
+    await tap(tester, 'Connect');
+    await tester.pump(const Duration(milliseconds: 900));
+    await tap(tester, 'Connect');
+    expect(venue.connects, 0);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tap(tester, 'Connect');
+    expect(venue.connects, 1);
+    controller.cancel();
   });
 
   testWidgets('cancel at the address connects nowhere', (tester) async {
@@ -137,7 +216,7 @@ void main() {
     controller.open(testLink);
     await tester.pump();
     expect(tester.takeException(), isNull);
-    unawaited(controller.confirm());
+    unawaited(controller.confirm((controller.state as JoinConfirming).link));
     await tester.pump();
     await tester.pump();
 
@@ -160,6 +239,8 @@ void main() {
     JoinProblem.requestExpired: 'request expired',
     JoinProblem.busy: 'too many requests',
     JoinProblem.notReady: 'cannot answer right now',
+    JoinProblem.connectionLost: 'connection to the venue broke',
+    JoinProblem.usedElsewhere: 'Another device uses',
     JoinProblem.failed: 'Something went wrong',
   };
   for (final problem in JoinProblem.values) {

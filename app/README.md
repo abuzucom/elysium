@@ -13,8 +13,8 @@ and audio never flows through Dart (D-013).
 `lib/join` reads the join link, downloads the venue certificate, and calls
 the event service (`docs/contracts/join-link-v0.md`,
 `docs/contracts/event-api-v0.md`). `JoinController` runs the flow from a link
-to a listener token, and `JoinScreen` shows each step. The app cannot play
-the program yet. `lib/native/native_device_key.dart` reaches the key in the secure
+to a listener token, and `JoinScreen` shows each step. `lib/listen`
+plays the program through the normal WebRTC output of LiveKit. `lib/native/native_device_key.dart` reaches the key in the secure
 hardware of the phone (`docs/contracts/device-key-v0.md`).
 
 ## Checks

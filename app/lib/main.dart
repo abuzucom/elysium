@@ -4,6 +4,9 @@ import 'join/event_client.dart';
 import 'join/join_controller.dart';
 import 'join/join_screen.dart';
 import 'join/join_service.dart';
+import 'listen/listening_step.dart';
+import 'listen/livekit_player.dart';
+import 'listen/program_player.dart';
 import 'native/native_device_key.dart';
 
 const _linkScheme = 'elysium';
@@ -12,15 +15,18 @@ const _linkScheme = 'elysium';
 ///
 /// This shell holds the UI only. Audio never flows through Dart (D-013).
 /// Native code owns WebRTC and rendering.
-void main() => runApp(ListenerApp(connect: (link) => EventClient.connect(link, const NativeDeviceKey())));
+void main() => runApp(
+  ListenerApp(connect: (link) => EventClient.connect(link, const NativeDeviceKey()), newPlayer: LiveKitPlayer.new),
+);
 
 /// Root widget of the listener app.
 class ListenerApp extends StatefulWidget {
-  const ListenerApp({required this.connect, this.now, super.key});
+  const ListenerApp({required this.connect, required this.newPlayer, this.now, super.key});
 
   final JoinConnector connect;
+  final ProgramPlayer Function() newPlayer;
 
-  /// The monotonic clock of the join flow. Null selects the system one.
+  /// The monotonic clock of the join flow and of listening. Null selects the system one.
   final Duration Function()? now;
 
   @override
@@ -65,7 +71,13 @@ class _ListenerAppState extends State<ListenerApp> with WidgetsBindingObserver {
     }
   }
 
-  Route<void> _newHomeRoute() => MaterialPageRoute(builder: (_) => JoinScreen(controller: _controller));
+  Route<void> _newHomeRoute() => MaterialPageRoute(
+    builder: (_) => JoinScreen(
+      controller: _controller,
+      buildListening: (admitted, onLeave) =>
+          ListeningStep(admitted: admitted, newPlayer: widget.newPlayer, onLeave: onLeave, now: widget.now),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {

@@ -14,6 +14,11 @@ analyzer:
     - build/**
     - android/**
     - ios/**
+  errors:
+    # LiveKit marks its audio session settings as experimental. The app needs
+    # them to play as media and to pause other apps. The package version is
+    # pinned. The active human approved this exception on 2026-12-31.
+    experimental_member_use: ignore
 
 linter:
   # The lint rules applied to this project can be customized in the

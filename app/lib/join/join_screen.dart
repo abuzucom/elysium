@@ -1,36 +1,26 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'join_controller.dart';
+import 'join_link.dart';
+import 'join_problem.dart';
+import 'step_widgets.dart';
 
 const _codeGroup = 3;
 
-/// The text that tells the listener what went wrong and what helps.
-String problemText(JoinProblem problem) => switch (problem) {
-  JoinProblem.brokenLink => 'This is not a valid join link. Scan the code again.',
-  JoinProblem.updateNeeded => 'This link needs a newer version of the app. Update the app.',
-  JoinProblem.unreachable =>
-    'The app cannot reach the venue. Check that the phone uses the network of the venue. '
-        'The app may also need access to the local network in the phone settings.',
-  JoinProblem.certificate =>
-    'The app cannot verify the venue. The date of the phone may be wrong. '
-        'Correct the date and try again. Otherwise ask staff.',
-  JoinProblem.wrongVenue => 'This link does not belong to the server that answered. Do not join. Tell staff.',
-  JoinProblem.unsupportedPhone => 'This phone has no secure hardware for its key. It cannot join.',
-  JoinProblem.lockedPhone => 'The key of this phone is locked. Unlock the phone once and try again.',
-  JoinProblem.unknownEvent => 'The venue does not know this event. Scan the current code.',
-  JoinProblem.revoked => 'Staff ended the access of this phone.',
-  JoinProblem.eventEnded => 'The access of this phone has ended.',
-  JoinProblem.requestExpired => 'The request expired before staff approved it. Send a new one.',
-  JoinProblem.busy => 'The venue received too many requests. The app has to wait before the next one.',
-  JoinProblem.notReady => 'The venue cannot answer right now. Try again soon.',
-  JoinProblem.failed => 'Something went wrong. Try again or ask staff.',
-};
+/// How long the consent stays locked after another address replaced the one
+/// on the screen.
+const _changedAddressLock = Duration(seconds: 1);
 
 /// Shows the step of the join flow that [controller] reached.
 class JoinScreen extends StatelessWidget {
-  const JoinScreen({required this.controller, super.key});
+  const JoinScreen({required this.controller, required this.buildListening, super.key});
 
   final JoinController controller;
+
+  /// Builds the step after the approval. The callback leaves the event.
+  final Widget Function(JoinAdmitted admitted, VoidCallback onLeave) buildListening;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +39,7 @@ class JoinScreen extends StatelessWidget {
                   onRetry: link == null ? null : controller.retry,
                 ),
                 JoinConfirming(:final link) => _ConfirmStep(
-                  address: link.address,
+                  link: link,
                   onConfirm: controller.confirm,
                   onCancel: controller.cancel,
                 ),
@@ -59,51 +49,11 @@ class JoinScreen extends StatelessWidget {
                   onCheck: controller.checkNow,
                   onCancel: controller.cancel,
                 ),
-                JoinAdmitted() => _AdmittedStep(onLeave: controller.cancel),
+                final JoinAdmitted state => buildListening(state, controller.cancel),
               },
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// A column with even gaps.
-class _Step extends StatelessWidget {
-  const _Step({required this.title, required this.children});
-
-  final String title;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 16,
-      children: [
-        Text(title, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
-        ...children,
-      ],
-    );
-  }
-}
-
-/// Announces the problem to a screen reader when it appears.
-class _ProblemNote extends StatelessWidget {
-  const _ProblemNote(this.problem);
-
-  final JoinProblem problem;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Semantics(
-      liveRegion: true,
-      child: Text(
-        problemText(problem),
-        style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.error),
-        textAlign: TextAlign.center,
       ),
     );
   }
@@ -132,10 +82,10 @@ class _LinkStepState extends State<_LinkStep> {
   @override
   Widget build(BuildContext context) {
     final problem = widget.problem;
-    return _Step(
+    return StepColumn(
       title: 'Not joined to an event',
       children: [
-        if (problem != null) _ProblemNote(problem),
+        if (problem != null) ProblemNote(problem),
         if (widget.onRetry != null) FilledButton(onPressed: widget.onRetry, child: const Text('Try again')),
         const Text(
           'Scan the code at the venue with the camera app of the phone. You can also paste the link here.',
@@ -155,22 +105,47 @@ class _LinkStepState extends State<_LinkStep> {
   }
 }
 
-class _ConfirmStep extends StatelessWidget {
-  const _ConfirmStep({required this.address, required this.onConfirm, required this.onCancel});
+class _ConfirmStep extends StatefulWidget {
+  const _ConfirmStep({required this.link, required this.onConfirm, required this.onCancel});
 
-  final String address;
-  final VoidCallback onConfirm;
+  final JoinLink link;
+  final ValueChanged<JoinLink> onConfirm;
   final VoidCallback onCancel;
 
   @override
+  State<_ConfirmStep> createState() => _ConfirmStepState();
+}
+
+class _ConfirmStepState extends State<_ConfirmStep> {
+  Timer? _lock;
+
+  /// Another app can send a link while the listener reaches for the button.
+  /// The lock gives the listener time to see the new address.
+  @override
+  void didUpdateWidget(_ConfirmStep oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.link, widget.link)) {
+      _lock?.cancel();
+      _lock = Timer(_changedAddressLock, () => setState(() => _lock = null));
+    }
+  }
+
+  @override
+  void dispose() {
+    _lock?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return _Step(
+    final link = widget.link;
+    return StepColumn(
       title: 'Connect to this venue?',
       children: [
-        Text(address, style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
+        Text(link.address, style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
         const Text('Continue only with a code from the staff of the venue.', textAlign: TextAlign.center),
-        FilledButton(onPressed: onConfirm, child: const Text('Connect')),
-        TextButton(onPressed: onCancel, child: const Text('Cancel')),
+        FilledButton(onPressed: _lock == null ? () => widget.onConfirm(link) : null, child: const Text('Connect')),
+        TextButton(onPressed: widget.onCancel, child: const Text('Cancel')),
       ],
     );
   }
@@ -183,7 +158,7 @@ class _ConnectStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _Step(
+    return StepColumn(
       title: 'Connecting to the venue',
       children: [
         const CircularProgressIndicator(),
@@ -203,7 +178,7 @@ class _WaitStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final problem = state.problem;
-    return _Step(
+    return StepColumn(
       title: 'Show this code to staff',
       children: [
         FittedBox(
@@ -214,26 +189,9 @@ class _WaitStep extends StatelessWidget {
           ),
         ),
         const Text('The app checks for the approval every 15 seconds while it is open.', textAlign: TextAlign.center),
-        if (problem != null) _ProblemNote(problem),
+        if (problem != null) ProblemNote(problem),
         FilledButton(onPressed: state.canCheck ? onCheck : null, child: const Text('Check now')),
         TextButton(onPressed: onCancel, child: const Text('Cancel')),
-      ],
-    );
-  }
-}
-
-class _AdmittedStep extends StatelessWidget {
-  const _AdmittedStep({required this.onLeave});
-
-  final VoidCallback onLeave;
-
-  @override
-  Widget build(BuildContext context) {
-    return _Step(
-      title: 'Staff approved this phone',
-      children: [
-        const Text('This version of the app cannot play the program yet.', textAlign: TextAlign.center),
-        TextButton(onPressed: onLeave, child: const Text('Leave')),
       ],
     );
   }

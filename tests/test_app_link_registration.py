@@ -26,7 +26,7 @@ class AppLinkRegistrationTest(unittest.TestCase):
 
     def test_ios_explains_local_network(self):
         info = plistlib.loads(INFO_PLIST.read_bytes())
-        self.assertTrue(info["NSLocalNetworkUsageDescription"])
+        self.assertIn("audio system of the venue", info["NSLocalNetworkUsageDescription"])
 
     def test_android_opens_join_links(self):
         root = ElementTree.parse(MANIFEST).getroot()
