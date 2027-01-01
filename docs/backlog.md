@@ -367,11 +367,13 @@ These Gate 0 findings remain unverified.
   listener and take its place. Admission is one session at a time, not
   bound to the device key.
   Relaying the audio itself stays outside access control.
-- Revoked access does not hold yet. LiveKit renews the token of every
-  participant, so a phone with a modified app can join again after a
-  removal. Amendment A4 of `docs/design/event-flow-v0.md` holds the
-  approved fix. No code implements it yet.
-  No deployment may rely on revocation before that.
+- Revoked access holds only behind the LiveKit entrance. LiveKit renews the
+  token of every participant and accepts it after a removal. A phone that
+  reaches the LiveKit signaling port itself can therefore return. The
+  LiveKit setting `bind_addresses` must close that port to phones.
+- The room check of amendment A4 (`docs/design/event-flow-v0.md`, rule 3) is
+  open. A connection that passes the entrance just before a revocation can
+  reach the room just after the removal. No code ends that session yet.
 
 ## Event service core (experimental configuration and findings)
 
@@ -544,7 +546,8 @@ These Gate 0 findings remain unverified.
 - A process without the listener API holds no venue authority. Its
   admission service refuses every signed device call.
 - `-listener-addr` starts the listener API. It needs
-  `-livekit-public-url` and `-venue-ca-cert-file`. `-listener-tls-cert-file` and
+  `-livekit-public-url`, `-livekit-entrance-addr`, and `-venue-ca-cert-file`.
+  `-listener-tls-cert-file` and
   `-listener-tls-key-file` turn on TLS 1.3. Only the owner may read
   the key file. Each TLS file holds at most 1 MiB.
 - Plain HTTP works only when the bound address is loopback. The bound
@@ -572,6 +575,28 @@ These Gate 0 findings remain unverified.
   identifiers are now unguessable by design. Whether the controller
   log may hold them needs the same retention decision as device
   identifiers.
+
+## LiveKit entrance (experimental configuration and findings)
+
+- One device holds at most 8 open connections, all devices together 4096.
+  A lost phone can leave a connection open until LiveKit closes it.
+- The entrance gives LiveKit 5 seconds to accept a connection and 10 seconds
+  to answer. A connection without an answer ends with the code `internal`.
+- The entrance checks the signature of a token and not its times. LiveKit
+  checks the times. The admission decides on access.
+- `livekit_client` 2.13.2 sends the token in the `Authorization` header on
+  phones. It uses the query string only in a browser.
+- `-livekit-public-url` must name the entrance. The process does not compare
+  the two, because it does not know its public name.
+- The effect of an event service outage on running audio is not measured.
+- A connection without any request delays the stop of the listener API and
+  of the entrance by 5 seconds. The process then exits with an error. The Go
+  server treats such a connection as active for 5 seconds.
+- A phone can leave the room during its removal. LiveKit then answers
+  `unavailable` after 3 seconds. The event service repeats the call once and
+  finds the phone gone.
+- The CI job `livekit-integration` revokes a phone in front of a real
+  LiveKit server and tries its renewed token again.
 
 ## Listener app event client (experimental configuration and findings)
 

@@ -39,6 +39,7 @@ func listenerArgs(t *testing.T, secretFile string) []string {
 	return append(validArgs(secretFile),
 		"-listener-addr", "127.0.0.1:0",
 		"-livekit-public-url", testPublicLiveKitURL,
+		"-livekit-entrance-addr", "127.0.0.1:0",
 		"-venue-ca-cert-file", newTestVenue(t).caFile,
 	)
 }
@@ -178,15 +179,19 @@ func TestParseConfigListenerFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseConfig with a TLS listener: %v", err)
 	}
-	if cfg.listenerAddr != "127.0.0.1:0" || cfg.liveKitPublicURL != testPublicLiveKitURL ||
+	if cfg.listenerAddr != "127.0.0.1:0" || cfg.entranceAddr != "127.0.0.1:0" || cfg.liveKitPublicURL != testPublicLiveKitURL ||
 		cfg.listenerTLSCertFile != "cert.pem" || cfg.listenerTLSKeyFile != "key.pem" {
 		t.Fatalf("listener configuration %+v does not hold the flag values", cfg)
 	}
 	refused := map[string][]string{
 		"listener without public LiveKit URL": append(base,
-			"-listener-addr", "127.0.0.1:0", "-venue-ca-cert-file", "ca.pem"),
+			"-listener-addr", "127.0.0.1:0", "-livekit-entrance-addr", "127.0.0.1:0", "-venue-ca-cert-file", "ca.pem"),
 		"listener without venue authority": append(base,
-			"-listener-addr", "127.0.0.1:0", "-livekit-public-url", testPublicLiveKitURL),
+			"-listener-addr", "127.0.0.1:0", "-livekit-entrance-addr", "127.0.0.1:0", "-livekit-public-url", testPublicLiveKitURL),
+		"listener without entrance": append(base,
+			"-listener-addr", "127.0.0.1:0", "-livekit-public-url", testPublicLiveKitURL, "-venue-ca-cert-file", "ca.pem"),
+		"entrance without listener":        append(base, "-livekit-entrance-addr", "127.0.0.1:0"),
+		"entrance without port":            append(listenerArgs(t, secretFile), "-livekit-entrance-addr", "127.0.0.1"),
 		"venue authority without listener": append(base, "-venue-ca-cert-file", "ca.pem"),
 		"certificate without key": append(listenerArgs(t, secretFile),
 			"-listener-tls-cert-file", "cert.pem"),
@@ -196,7 +201,8 @@ func TestParseConfigListenerFlags(t *testing.T) {
 		"certificate without listener": append(base,
 			"-listener-tls-cert-file", "cert.pem", "-listener-tls-key-file", "key.pem"),
 		"address without port": append(base,
-			"-listener-addr", "127.0.0.1", "-livekit-public-url", testPublicLiveKitURL, "-venue-ca-cert-file", "ca.pem"),
+			"-listener-addr", "127.0.0.1", "-livekit-entrance-addr", "127.0.0.1:0",
+			"-livekit-public-url", testPublicLiveKitURL, "-venue-ca-cert-file", "ca.pem"),
 	}
 	for name, args := range refused {
 		t.Run(name, func(t *testing.T) {

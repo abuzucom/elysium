@@ -44,8 +44,38 @@ jobs:
         run: |
           go mod tidy -diff
       - name: Vet
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags livekit ./...
       - name: Test
         run: go test ./...
       - name: Test with race detector
         run: go test -race ./...
+
+  livekit-integration:
+    # Proves with a real server that a revoked phone cannot return with a
+    # token that LiveKit renewed (event flow, amendment A4).
+    runs-on: ubuntu-24.04
+    env:
+      # Approved test server version. It is never added to eventsvc/go.mod.
+      LIVEKIT_SERVER_MODULE: github.com/livekit/livekit-server@v1.13.11
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with:
+          go-version-file: eventsvc/go.mod
+          cache-dependency-path: eventsvc/go.sum
+      - name: Build LiveKit server from the Go module proxy
+        # livekit-server uses replace directives, so go install cannot
+        # build it. Build inside a writable copy of the module source.
+        run: |
+          module_dir="$(go mod download -json "$LIVEKIT_SERVER_MODULE" | jq -r .Dir)"
+          cp -r "$module_dir" "$RUNNER_TEMP/livekit-src"
+          chmod -R u+w "$RUNNER_TEMP/livekit-src"
+          (cd "$RUNNER_TEMP/livekit-src" && go build -trimpath -o "$RUNNER_TEMP/livekit-server" ./cmd/server)
+          "$RUNNER_TEMP/livekit-server" --version
+      - name: Run LiveKit integration tests
+        working-directory: eventsvc
+        run: LIVEKIT_SERVER_BIN="$RUNNER_TEMP/livekit-server" go test -race -count=1 -tags livekit -v -run Revoked ./cmd/eventsvc/

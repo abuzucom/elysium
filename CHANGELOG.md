@@ -7,14 +7,19 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.15.1] (2027-01-01)
+## [0.16.1] (2027-01-01)
 
 ### Added
 
+- Let phones reach LiveKit only through the event service.
 - Approve a guarded LiveKit entrance and a room check for revoked access.
 - Record the decisions on listening in the app.
 - Add a Roadmap section to the README. It links the task index in the GitHub
   issues.
+
+### Changed
+
+- Require `-livekit-entrance-addr` for the listener API.
 
 ## [0.14.0] (2026-12-31)
 
