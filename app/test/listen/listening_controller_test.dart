@@ -194,23 +194,6 @@ void main() {
         expect(players.created, hasLength(1));
       });
     }
-
-    test('offers a new start after ${end.name} while the access holds', () async {
-      await controller.play();
-      players.created.single.emit(PlayerEnded(end));
-      await pumpEventQueue();
-
-      expect(controller.state, readyWith(JoinProblem.connectionLost));
-    });
-
-    test('offers a new start after ${end.name} without an answer', () async {
-      await controller.play();
-      venue.challenge = const VenueUnreachableException();
-      players.created.single.emit(PlayerEnded(end));
-      await pumpEventQueue();
-
-      expect(controller.state, readyWith(JoinProblem.unreachable));
-    });
   }
 
   test('names another device with the same access', () async {

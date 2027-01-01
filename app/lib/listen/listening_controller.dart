@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -43,21 +44,57 @@ class ListeningEnded extends ListeningState {
 /// Problems that end the access for good.
 const _accessEnds = {JoinProblem.revoked, JoinProblem.eventEnded, JoinProblem.unknownEvent};
 
-/// Starts and stops the program for one admitted phone.
+/// Problems that can pass without the listener. A phone outside the network of
+/// the venue can also meet a foreign certificate.
+const _passingProblems = {
+  JoinProblem.unreachable,
+  JoinProblem.certificate,
+  JoinProblem.lockedPhone,
+  JoinProblem.busy,
+  JoinProblem.notReady,
+  JoinProblem.connectionLost,
+};
+
+/// The waits before each attempt to join again. The last one repeats. Seven
+/// attempts fit into one minute at most. The event service allows ten.
+const _rejoinWaits = [
+  Duration.zero,
+  Duration(seconds: 2),
+  Duration(seconds: 5),
+  Duration(seconds: 10),
+  Duration(seconds: 20),
+  Duration(seconds: 30),
+];
+
+/// A session of this length counts as steady. The next one starts over with
+/// the shortest wait.
+const _steadySession = Duration(seconds: 60);
+
+/// The shortest time between two token requests of a running session.
+const _renewalPause = Duration(seconds: 30);
+
+/// Starts and stops the program for one admitted phone. A running program
+/// survives a long interruption until the listener stops it or the access
+/// ends.
 class ListeningController extends ChangeNotifier {
   ListeningController({
     required this._service,
     required ListenerToken firstToken,
     required this._newPlayer,
     Duration Function()? now,
+    double Function()? random,
   }) : _token = firstToken,
-       _now = now ?? _startClock() {
+       _now = now ?? _startClock(),
+       _random = random ?? Random().nextDouble {
     _tokenTime = _now();
   }
 
   final JoinService _service;
   final ProgramPlayer Function() _newPlayer;
   final Duration Function() _now;
+
+  /// Spreads the phones of one venue after a common interruption.
+  final double Function() _random;
 
   ListeningState _state = const ListeningReady();
   ListeningState get state => _state;
@@ -72,6 +109,11 @@ class ListeningController extends ChangeNotifier {
   /// Completes when every earlier player gave the audio back. A new player
   /// would otherwise lose the audio to the end of an old one.
   Future<void> _closed = Future.value();
+
+  /// Starts the next renewal or the next attempt to join again.
+  Timer? _timer;
+  int _attempts = 0;
+  Duration _joinTime = Duration.zero;
   bool _hasProgram = false;
   bool _isReconnecting = false;
 
@@ -80,23 +122,13 @@ class ListeningController extends ChangeNotifier {
     if (_state is! ListeningReady) {
       return;
     }
-    final session = ++_session;
+    final session = _startSession();
+    _attempts = 0;
     _hasProgram = false;
     _isReconnecting = false;
     _publish(const ListeningConnecting());
     try {
-      final token = await _freshToken();
-      await _closed;
-      if (session != _session) {
-        return;
-      }
-      final player = _newPlayer();
-      _player = player;
-      await player.play(token, _service.authority, (event) => _handle(session, event));
-      if (session != _session) {
-        return;
-      }
-      _publishPlaying();
+      await _join(session, _freshToken);
     } on ProgramRefusedException {
       if (session == _session) {
         await _explainEnd();
@@ -113,9 +145,112 @@ class ListeningController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _session++;
+    _startSession();
     unawaited(_stopPlayer());
     super.dispose();
+  }
+
+  /// Ends every open step of the earlier session.
+  int _startSession() {
+    _timer?.cancel();
+    return ++_session;
+  }
+
+  Future<void> _join(int session, Future<ListenerToken> Function() requestToken) async {
+    final token = await requestToken();
+    await _closed;
+    if (session != _session) {
+      return;
+    }
+    final player = _newPlayer();
+    _player = player;
+    await player.play(token, _service.authority, (event) => _handle(session, event));
+    if (session != _session) {
+      return;
+    }
+    _isReconnecting = false;
+    _joinTime = _now();
+    _publishPlaying();
+    _planRenewal(session, _tokenTime + _token.refreshAfter - _now());
+  }
+
+  void _planRenewal(int session, Duration wait) =>
+      _timer = Timer(_longer(wait, _renewalPause), () => unawaited(_renew(session)));
+
+  /// Requests the next token. The answer also tells whether the access still
+  /// holds. Every other failure leaves the program running.
+  Future<void> _renew(int session) async {
+    var wait = _renewalPause;
+    try {
+      wait = (await _requestToken()).refreshAfter;
+    } on Exception catch (error) {
+      final problem = _accessProblemOf(error);
+      if (session == _session && _accessEnds.contains(problem)) {
+        await _leave(problem);
+        return;
+      }
+      wait = _pauseOf(error);
+    }
+    if (session == _session) {
+      _planRenewal(session, wait);
+    }
+  }
+
+  /// Joins again after the player gave up or the venue removed the phone.
+  Future<void> _recover() async {
+    final session = _startSession();
+    if (_now() - _joinTime >= _steadySession) {
+      _attempts = 0;
+    }
+    _showInterruption();
+    await _stopPlayer();
+    if (session == _session) {
+      _planRejoin(Duration.zero);
+    }
+  }
+
+  void _planRejoin(Duration pause) {
+    final regular = _rejoinWaits[min(_attempts, _rejoinWaits.length - 1)] * (1 - _random() / 2);
+    final wait = _longer(regular, pause);
+    _attempts++;
+    if (wait == Duration.zero) {
+      unawaited(_rejoin());
+      return;
+    }
+    _timer = Timer(wait, () => unawaited(_rejoin()));
+  }
+
+  /// Joins with a new token. The event service refuses it to a phone without
+  /// access.
+  Future<void> _rejoin() async {
+    final session = _startSession();
+    var pause = Duration.zero;
+    try {
+      await _join(session, _requestToken);
+      return;
+    } on Exception catch (error) {
+      // After a refused token, the next request tells whether the access ended.
+      final problem = error is ProgramRefusedException ? JoinProblem.connectionLost : _accessProblemOf(error);
+      if (session == _session && !_passingProblems.contains(problem)) {
+        await _leave(problem);
+        return;
+      }
+      pause = _pauseOf(error);
+    }
+    if (session != _session) {
+      return;
+    }
+    _showInterruption();
+    await _stopPlayer();
+    if (session == _session) {
+      _planRejoin(pause);
+    }
+  }
+
+  void _showInterruption() {
+    _hasProgram = false;
+    _isReconnecting = true;
+    _publishPlaying();
   }
 
   void _handle(int session, PlayerEvent event) {
@@ -131,7 +266,7 @@ class ListeningController extends ChangeNotifier {
         unawaited(_leave(JoinProblem.usedElsewhere));
         return;
       case PlayerEnded():
-        unawaited(_explainEnd());
+        unawaited(_recover());
         return;
     }
     if (_state is ListeningPlaying) {
@@ -139,11 +274,10 @@ class ListeningController extends ChangeNotifier {
     }
   }
 
-  /// Asks the event service whether the access still holds. LiveKit does not
-  /// tell a revocation from a closed room.
+  /// Asks the event service why a start failed. LiveKit does not tell a
+  /// revocation from a closed room.
   Future<void> _explainEnd() async {
-    final session = ++_session;
-    _publish(const ListeningConnecting());
+    final session = _startSession();
     var problem = JoinProblem.connectionLost;
     try {
       await _stopPlayer();
@@ -161,7 +295,7 @@ class ListeningController extends ChangeNotifier {
     if (_state is ListeningEnded) {
       return;
     }
-    _session++;
+    _startSession();
     _publishEnd(problem);
     await _stopPlayer();
   }
@@ -180,10 +314,10 @@ class ListeningController extends ChangeNotifier {
 
   /// Returns the current token, or a new one when the service asks for a
   /// refresh.
-  Future<ListenerToken> _freshToken() async {
-    if (_now() - _tokenTime < _token.refreshAfter) {
-      return _token;
-    }
+  Future<ListenerToken> _freshToken() async =>
+      _now() - _tokenTime < _token.refreshAfter ? _token : await _requestToken();
+
+  Future<ListenerToken> _requestToken() async {
     final requested = _now();
     final token = await _service.requestToken(await _service.requestChallenge());
     _token = token;
@@ -211,3 +345,8 @@ class ListeningController extends ChangeNotifier {
 /// example in a restart of the event service.
 JoinProblem _accessProblemOf(Exception error) =>
     error is EventApiException && error.error == EventError.noAdmission ? JoinProblem.eventEnded : joinProblemOf(error);
+
+/// How long the event service asks the app to wait.
+Duration _pauseOf(Exception error) => error is EventApiException ? error.retryAfter ?? Duration.zero : Duration.zero;
+
+Duration _longer(Duration a, Duration b) => a > b ? a : b;
