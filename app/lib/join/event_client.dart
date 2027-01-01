@@ -8,6 +8,7 @@ import 'base64_url.dart';
 import 'device_key.dart';
 import 'join_exceptions.dart';
 import 'join_link.dart';
+import 'join_service.dart';
 import 'signed_messages.dart';
 import 'venue_authority.dart';
 import 'venue_exchange.dart';
@@ -104,7 +105,7 @@ class ListenerToken {
 /// Every connection trusts only the venue authority. Every signature names
 /// that authority, so a forged join link cannot relay this phone to the
 /// real venue.
-class EventClient {
+class EventClient implements JoinService {
   /// Throws [ArgumentError] when [authority] is not the one [link] names.
   EventClient({required this.link, required this.authority, required this.key, this.timeout = _requestTimeout}) {
     if (!authority.matches(link)) {
@@ -112,13 +113,19 @@ class EventClient {
     }
   }
 
+  /// Downloads the authority that [link] names and returns a client for it.
+  static Future<EventClient> connect(JoinLink link, DeviceKey key) async =>
+      EventClient(link: link, authority: await VenueAuthority.download(link), key: key);
+
   final JoinLink link;
+  @override
   final VenueAuthority authority;
   final DeviceKey key;
   final Duration timeout;
   final Random _random = Random.secure();
 
   /// Opens an admission request or returns the open one of this device.
+  @override
   Future<AdmissionReceipt> requestAdmission() async {
     final publicKey = await key.publicKey();
     final signature = await key.sign(admissionRequestMessage(link.eventId, authority.digest, publicKey));
@@ -138,6 +145,7 @@ class EventClient {
 
   /// Requests a single-use challenge. The service refuses with
   /// [EventError.noAdmission] until staff approve this device.
+  @override
   Future<Uint8List> requestChallenge() async {
     final publicKey = await key.publicKey();
     final nonce = Uint8List.fromList(List.generate(_nonceBytes, (_) => _random.nextInt(256)));
@@ -160,6 +168,7 @@ class EventClient {
 
   /// Answers [challenge] and returns a listener token. Any attempt uses up
   /// the challenge.
+  @override
   Future<ListenerToken> requestToken(Uint8List challenge) async {
     final publicKey = await key.publicKey();
     final signature = await key.sign(challengeAnswerMessage(link.eventId, authority.digest, challenge));
