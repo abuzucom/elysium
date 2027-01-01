@@ -625,10 +625,11 @@ These Gate 0 findings remain unverified.
 - The LiveKit client gives up after about 45 seconds. The app then joins
   again with a new token. The first attempt starts at once. The waits grow
   to 30 seconds. Chance shortens each wait by up to half.
-- The attempts end only with a tap on "Stop" or "Leave", with the end of the
-  access, or with a lasting problem. The program can start again after hours
-  without a tap. The app does not join again after another device took over
-  the access.
+- The attempts end after 30 minutes by human decision (2027-01-01). The
+  listener then taps "Play" again. Short returns do not extend this time. The
+  limit also holds for a phone that slept. A tap on "Stop" or "Leave", the end
+  of the access, and a lasting problem end the attempts earlier. The app does
+  not join again after another device took over the access.
 - No automatic test covers a long interruption on a real phone. A manual test
   must turn off the wireless network for more than one minute.
 - Audio stops or continues in the background as the phone decides. The

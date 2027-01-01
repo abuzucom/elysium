@@ -41,11 +41,15 @@ void main() {
   late ListeningController controller;
   var random = 0.0;
 
+  /// Time that the phone slept. The monotonic clock leaves it out.
+  var slept = Duration.zero;
+
   /// Runs [body] in a running session with a clock that only `tester.pump`
   /// moves.
   void session(String name, Future<void> Function(WidgetTester tester) body) {
     testWidgets(name, (tester) async {
       random = 0;
+      slept = Duration.zero;
       venue = FakeVenue()..approve();
       players = FakePlayers();
       final start = tester.binding.clock.now();
@@ -55,6 +59,7 @@ void main() {
         firstToken: tokenNamed('first'),
         newPlayer: players.create,
         now: venue.now,
+        wallTime: () => tester.binding.clock.now().add(slept),
         random: () => random,
       );
       venue.token = tokenNamed('renewed');
@@ -202,18 +207,87 @@ void main() {
       expect(players.created, hasLength(2));
     });
 
-    session('tries less often and never gives up', (tester) async {
+    session('tries less often over time', (tester) async {
       venue.challenge = const VenueUnreachableException();
       await end(tester);
       await tester.pump(const Duration(seconds: 130));
       expect(requestTimes(), [0, 2, 7, 17, 37, 67, 97, 127]);
       expect(controller.state, playing(isReconnecting: true));
+    });
 
-      await tester.pump(const Duration(hours: 3));
+    session('comes back within 30 minutes', (tester) async {
+      venue.challenge = const VenueUnreachableException();
+      await end(tester);
+      await tester.pump(const Duration(minutes: 29));
       venue.approve();
       await tester.pump(const Duration(seconds: 30));
+
       expect(controller.state, playing());
       expect(players.created, hasLength(2));
+    });
+
+    session('gives up after 30 minutes until the next tap on Play', (tester) async {
+      venue.challenge = const VenueUnreachableException();
+      await end(tester);
+      await tester.pump(const Duration(minutes: 30) - const Duration(seconds: 1));
+      expect(controller.state, playing(isReconnecting: true));
+      await tester.pump(const Duration(seconds: 1));
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+
+      venue.approve();
+      final challenges = venue.challenges;
+      await tester.pump(const Duration(hours: 3));
+      expect(venue.challenges, challenges);
+      expect(players.created, hasLength(1));
+      await controller.play();
+      expect(controller.state, playing());
+    });
+
+    session('gives up when the phone slept for too long', (tester) async {
+      venue.challenge = const VenueUnreachableException();
+      await end(tester);
+      venue.approve();
+      slept = const Duration(minutes: 30);
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+      expect(venue.challenges, 1);
+      expect(players.created, hasLength(1));
+    });
+
+    session('a wall clock that moves back does not extend the time', (tester) async {
+      venue.challenge = const VenueUnreachableException();
+      await end(tester);
+      slept = const Duration(hours: -2);
+      await tester.pump(const Duration(minutes: 30));
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+    });
+
+    session('short returns do not extend the time', (tester) async {
+      await end(tester);
+      for (var minute = 0; minute < 30; minute++) {
+        await tester.pump(const Duration(seconds: 50));
+        if (controller.state case ListeningPlaying(isReconnecting: false)) {
+          await end(tester);
+        }
+        await tester.pump(const Duration(seconds: 10));
+      }
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+    });
+
+    session('a steady session starts the time over', (tester) async {
+      venue.challenge = const VenueUnreachableException();
+      await end(tester);
+      await tester.pump(const Duration(minutes: 29));
+      venue.approve();
+      await tester.pump(const Duration(seconds: 90));
+      venue.challenge = const VenueUnreachableException();
+      await end(tester);
+      await tester.pump(const Duration(minutes: 29));
+
+      expect(controller.state, playing(isReconnecting: true));
     });
 
     session('spreads the phones of a venue', (tester) async {

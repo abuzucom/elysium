@@ -70,6 +70,10 @@ const _rejoinWaits = [
 /// the shortest wait.
 const _steadySession = Duration(seconds: 60);
 
+/// How long the app tries to join again. The listener then starts the program
+/// with a tap, so no sound returns unexpectedly hours later.
+const _rejoinLimit = Duration(minutes: 30);
+
 /// The shortest time between two token requests of a running session.
 const _renewalPause = Duration(seconds: 30);
 
@@ -78,17 +82,19 @@ const _renewalPause = Duration(seconds: 30);
 const _rateLimitPause = Duration(seconds: 60);
 
 /// Starts and stops the program for one admitted phone. A running program
-/// survives a long interruption until the listener stops it or the access
-/// ends.
+/// survives an interruption of up to 30 minutes, unless the listener stops it
+/// or the access ends.
 class ListeningController extends ChangeNotifier {
   ListeningController({
     required this._service,
     required ListenerToken firstToken,
     required this._newPlayer,
     Duration Function()? now,
+    DateTime Function()? wallTime,
     double Function()? random,
   }) : _token = firstToken,
        _now = now ?? _startClock(),
+       _wallTime = wallTime ?? DateTime.now,
        _random = random ?? Random().nextDouble {
     _tokenTime = _now();
   }
@@ -96,6 +102,9 @@ class ListeningController extends ChangeNotifier {
   final JoinService _service;
   final ProgramPlayer Function() _newPlayer;
   final Duration Function() _now;
+
+  /// Runs on while the phone sleeps. The monotonic clock can stand still.
+  final DateTime Function() _wallTime;
 
   /// Spreads the phones of one venue after a common interruption.
   final double Function() _random;
@@ -118,6 +127,8 @@ class ListeningController extends ChangeNotifier {
   Timer? _timer;
   int _attempts = 0;
   Duration _joinTime = Duration.zero;
+  Duration _interruption = Duration.zero;
+  late DateTime _interruptionWallTime;
   bool _hasProgram = false;
   bool _isReconnecting = false;
 
@@ -206,6 +217,10 @@ class ListeningController extends ChangeNotifier {
     if (_now() - _joinTime >= _steadySession) {
       _attempts = 0;
     }
+    if (_attempts == 0) {
+      _interruption = _now();
+      _interruptionWallTime = _wallTime();
+    }
     _showInterruption();
     await _stopPlayer();
     if (session == _session) {
@@ -213,11 +228,15 @@ class ListeningController extends ChangeNotifier {
     }
   }
 
+  /// The rest of [_rejoinLimit]. The clock that ran longer counts.
+  Duration get _rejoinTimeLeft =>
+      _rejoinLimit - _longer(_now() - _interruption, _wallTime().difference(_interruptionWallTime));
+
   void _planRejoin(Duration pause) {
     final regular = _rejoinWaits[min(_attempts, _rejoinWaits.length - 1)] * (1 - _random() / 2);
-    final wait = _longer(regular, pause);
+    final wait = _shorter(_longer(regular, pause), _rejoinTimeLeft);
     _attempts++;
-    if (wait == Duration.zero) {
+    if (wait <= Duration.zero) {
       unawaited(_rejoin());
       return;
     }
@@ -227,6 +246,10 @@ class ListeningController extends ChangeNotifier {
   /// Joins with a new token. The event service refuses it to a phone without
   /// access.
   Future<void> _rejoin() async {
+    if (_rejoinTimeLeft <= Duration.zero) {
+      await _leave(JoinProblem.connectionLost);
+      return;
+    }
     final session = _startSession();
     var pause = Duration.zero;
     try {
@@ -357,3 +380,5 @@ Duration _pauseOf(Exception error) {
 }
 
 Duration _longer(Duration a, Duration b) => a > b ? a : b;
+
+Duration _shorter(Duration a, Duration b) => a < b ? a : b;
