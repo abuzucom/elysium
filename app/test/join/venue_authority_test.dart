@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:listener/join/join_exceptions.dart';
+import 'package:listener/join/join_link.dart';
 import 'package:listener/join/venue_authority.dart';
 
 import 'test_venue.dart';
@@ -69,6 +71,20 @@ void main() {
     await expectLater(VenueAuthority.download(server.link(venue.digest)), throwsType<UnexpectedResponseException>());
 
     expect(target.seen, isEmpty);
+  });
+
+  test('names a server without TLS as unreachable', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((socket) {
+      socket.write('no TLS here');
+      unawaited(socket.close().catchError((_) => null));
+    });
+    final link = JoinLink.parse(
+      'elysium://join?v=0&e=$testEventId&a=127.0.0.1:${server.port}&f=${encodeBinary(venue.digest)}',
+    );
+
+    await expectLater(VenueAuthority.download(link), throwsType<VenueUnreachableException>());
   });
 
   final malformed = <String, TestHandler>{
