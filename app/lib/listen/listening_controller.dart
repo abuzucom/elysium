@@ -214,17 +214,25 @@ class ListeningController extends ChangeNotifier {
   /// Joins again after the player gave up or the venue removed the phone.
   Future<void> _recover() async {
     final session = _startSession();
+    _noteInterruption();
+    _showInterruption();
+    await _stopPlayer();
+    if (session == _session) {
+      _planRejoin(Duration.zero);
+    }
+  }
+
+  /// Keeps the start of an interruption. The attempts of the player count too.
+  void _noteInterruption() {
+    if (_isReconnecting) {
+      return;
+    }
     if (_now() - _joinTime >= _steadySession) {
       _attempts = 0;
     }
     if (_attempts == 0) {
       _interruption = _now();
       _interruptionWallTime = _wallTime();
-    }
-    _showInterruption();
-    await _stopPlayer();
-    if (session == _session) {
-      _planRejoin(Duration.zero);
     }
   }
 
@@ -287,8 +295,15 @@ class ListeningController extends ChangeNotifier {
     switch (event) {
       case ProgramChanged(:final isAudible):
         _hasProgram = isAudible;
-      case ConnectionChanged(:final isReconnecting):
-        _isReconnecting = isReconnecting;
+      case ConnectionChanged(isReconnecting: true):
+        _noteInterruption();
+        _isReconnecting = true;
+      case ConnectionChanged():
+        if (_isReconnecting && _rejoinTimeLeft <= Duration.zero) {
+          unawaited(_leave(JoinProblem.connectionLost));
+          return;
+        }
+        _isReconnecting = false;
       case PlayerEnded(end: PlayerEnd.displaced):
         unawaited(_leave(JoinProblem.usedElsewhere));
         return;

@@ -255,6 +255,36 @@ void main() {
       expect(players.created, hasLength(1));
     });
 
+    session('counts the sleep during the attempts of the player', (tester) async {
+      players.created.single.emit(const ConnectionChanged(isReconnecting: true));
+      slept = const Duration(minutes: 30);
+      await end(tester);
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+      expect(venue.challenges, 0);
+    });
+
+    session('does not play when the player returns after 30 minutes', (tester) async {
+      final player = players.created.single..emit(const ConnectionChanged(isReconnecting: true));
+      slept = const Duration(minutes: 30);
+      player.emit(const ConnectionChanged(isReconnecting: false));
+      await tester.pump();
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+      expect(player.stops, 1);
+    });
+
+    session('counts each interruption of a steady session on its own', (tester) async {
+      final player = players.created.single;
+      for (var i = 0; i < 2; i++) {
+        player.emit(const ConnectionChanged(isReconnecting: true));
+        slept += const Duration(minutes: 20);
+        player.emit(const ConnectionChanged(isReconnecting: false));
+        await tester.pump(const Duration(minutes: 1));
+        expect(controller.state, playing());
+      }
+    });
+
     session('a wall clock that moves back does not extend the time', (tester) async {
       venue.challenge = const VenueUnreachableException();
       await end(tester);
