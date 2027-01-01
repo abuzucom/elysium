@@ -73,6 +73,10 @@ const _steadySession = Duration(seconds: 60);
 /// The shortest time between two token requests of a running session.
 const _renewalPause = Duration(seconds: 30);
 
+/// The wait after a rate limit that names none. The rate window of the event
+/// service lasts as long.
+const _rateLimitPause = Duration(seconds: 60);
+
 /// Starts and stops the program for one admitted phone. A running program
 /// survives a long interruption until the listener stops it or the access
 /// ends.
@@ -347,6 +351,9 @@ JoinProblem _accessProblemOf(Exception error) =>
     error is EventApiException && error.error == EventError.noAdmission ? JoinProblem.eventEnded : joinProblemOf(error);
 
 /// How long the event service asks the app to wait.
-Duration _pauseOf(Exception error) => error is EventApiException ? error.retryAfter ?? Duration.zero : Duration.zero;
+Duration _pauseOf(Exception error) {
+  final asked = error is EventApiException ? error.retryAfter : null;
+  return asked ?? (joinProblemOf(error) == JoinProblem.busy ? _rateLimitPause : Duration.zero);
+}
 
 Duration _longer(Duration a, Duration b) => a > b ? a : b;

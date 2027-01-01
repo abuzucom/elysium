@@ -124,14 +124,16 @@ void main() {
       });
     }
 
-    session('waits as long as the service asks', (tester) async {
-      venue.challenge = const EventApiException(EventError.challengeRateLimited, Duration(seconds: 60));
-      await tester.pump(const Duration(minutes: 5));
-      await tester.pump(const Duration(seconds: 59));
-      expect(venue.challenges, 1);
-      await tester.pump(const Duration(seconds: 1));
-      expect(venue.challenges, 2);
-    });
+    for (final pause in const [Duration(seconds: 60), null]) {
+      session('waits after a rate limit with the pause $pause', (tester) async {
+        venue.challenge = EventApiException(EventError.challengeRateLimited, pause);
+        await tester.pump(const Duration(minutes: 5));
+        await tester.pump(const Duration(seconds: 59));
+        expect(venue.challenges, 1);
+        await tester.pump(const Duration(seconds: 1));
+        expect(venue.challenges, 2);
+      });
+    }
 
     session('never asks in a tight loop', (tester) async {
       venue.token = ListenerToken(
@@ -272,14 +274,16 @@ void main() {
       });
     }
 
-    session('waits as long as the service asks', (tester) async {
-      venue.challenge = const EventApiException(EventError.challengeRateLimited, Duration(seconds: 60));
-      await end(tester);
-      await tester.pump(const Duration(seconds: 59));
-      expect(venue.challenges, 1);
-      await tester.pump(const Duration(seconds: 1));
-      expect(venue.challenges, 2);
-    });
+    for (final pause in const [Duration(seconds: 60), null]) {
+      session('waits after a rate limit with the pause $pause', (tester) async {
+        venue.challenge = EventApiException(EventError.challengeRateLimited, pause);
+        await end(tester);
+        await tester.pump(const Duration(seconds: 59));
+        expect(venue.challenges, 1);
+        await tester.pump(const Duration(seconds: 1));
+        expect(venue.challenges, 2);
+      });
+    }
 
     for (final MapEntry(key: error, value: problem) in accessEnds.entries) {
       session('ends for good after ${error.name} between two attempts', (tester) async {
