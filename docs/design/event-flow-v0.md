@@ -230,7 +230,8 @@ A connection can pass the entrance just before a revocation and reach the
 room just after the removal. The expiry sweep covers this case and any
 mistake in the entrance.
 
-- Each pass lists the participants of every event room in the sweep.
+- A pass runs every 15 seconds. It lists the participants of every event room
+  in the sweep.
 - It removes every participant without a valid admission, except the
   gateway with the identity `gateway`.
 - It checks the admission again right before each removal. A phone that

@@ -7,14 +7,25 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.13.0] (2026-12-31)
+## [0.17.0] (2027-01-01)
 
 ### Added
 
-- Remove participants without a valid admission from every event room.
+- Remove room guests without an admission every 15 seconds.
 - Let phones reach LiveKit only through the event service.
 - Approve a guarded LiveKit entrance and a room check for revoked access.
 - Record the decisions on listening in the app.
+
+### Changed
+
+- Require `-livekit-entrance-addr` for the listener API.
+
+## [0.14.0] (2026-12-31)
+
+### Added
+
+- Play the program in the app after the approval.
+- Add the join screens and open join links on iOS and Android.
 - Add the device key in the secure hardware of iOS and Android phones.
 - Approve the device key contract.
 - Add the join link reader and the event service client to the app.
@@ -23,7 +34,6 @@ that entry.
 
 ### Changed
 
-- Require `-livekit-entrance-addr` for the listener API.
 - Bind every device signature to the venue authority certificate.
 - Require `-venue-ca-cert-file` for the listener API.
 - Check for fork pull requests in every review caller of this repository.

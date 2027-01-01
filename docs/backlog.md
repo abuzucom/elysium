@@ -626,6 +626,48 @@ These Gate 0 findings remain unverified.
   on 2026-12-31. `openssl` stood in for the phone key. CI does not repeat
   that run.
 
+## Join screens (experimental configuration and findings)
+
+- The app does not store the venue certificate. Each join downloads it
+  again. Trust rule 6 of the join link contract stays open until the app
+  keeps a joined event across restarts.
+- The join flow measures time with a Dart `Stopwatch`. That clock can stand
+  still while the phone sleeps. The app may then show a code after the
+  request expired. The event service still decides with its own clock.
+- A rate limit without a usable `Retry-After` pauses the checks for
+  60 seconds, the length of every rate window of the event service.
+- A phone that already has access sends a new admission request when it
+  opens the link again. The first check then succeeds without staff.
+- A new join link replaces the current step without a question. It also ends
+  a running program. A link that replaces another address locks the consent
+  for one second.
+- The Android activity keeps the launch mode `singleTop`. Whether a camera
+  app opens a second copy of the app needs a check on a real phone.
+- iOS asks for access to the local network at the first connection. A
+  refusal looks like an unreachable venue. The message names the setting.
+- The join flow with these screens passed against the real event service in
+  a local run on 2026-12-31. `openssl` stood in for the phone key.
+
+## Listening in the app (experimental configuration and findings)
+
+- No automatic test plays audio. The native part of LiveKit runs on a phone
+  only. A manual test must cover sound, the volume keys, headphones, a phone
+  call, and another audio app.
+- The app sets the audio session itself, because LiveKit mixes with other
+  apps on iOS by default. LiveKit marks these settings as experimental.
+  `app/analysis_options.yaml` allows that one warning by human decision
+  (2026-12-31).
+- The LiveKit client reaches a server only with a certificate from the venue
+  authority. A test covers this with real TLS connections.
+- After the end of a session, the app asks the event service for a challenge.
+  The answer tells a revocation from a network fault.
+- The app does not renew its token during a session yet. LiveKit renews the
+  token by itself. The app also does not join again after the LiveKit client
+  gives up.
+- Audio stops or continues in the background as the phone decides. The
+  locked screen needs a later change.
+- `gateway` is the only participant whose audio counts as the program.
+
 ## Device key on phones (experimental configuration and findings)
 
 - CI builds the Kotlin code and never runs it. An iPhone and an Android
