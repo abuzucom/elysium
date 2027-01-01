@@ -6,6 +6,8 @@ route, a field, a signed message, or an error code requires new approval
 (bootstrap section 5). Amendment A1, approved by the active human on
 2026-12-31, adds the venue certificate route and binds the signatures to
 the venue. The event service implements it. The app holds a client for it.
+Amendment A2, approved by the active human on 2026-12-31, adds the guarded
+LiveKit entrance. No code implements it yet.
 
 ## Purpose
 
@@ -420,3 +422,50 @@ venue authority certificate.
 
 Amendment A3 of `docs/design/event-flow-v0.md` holds the matching change for
 flows 2 and 3.
+
+## Amendment A2: guarded LiveKit entrance
+
+Status: Approved by the active human on 2026-12-31. No code implements it
+yet.
+
+Amendment A4 of `docs/design/event-flow-v0.md` holds the reasons and the
+rules. This amendment changes the interface of the event service.
+
+### Third listener
+
+| Listener | Reachable from | Routes | Transport |
+| --- | --- | --- | --- |
+| LiveKit entrance | VLAN 10 | `GET /rtc`, `GET /rtc/validate` | TLS 1.3 with the certificate of the listener API. Plain HTTP only on a loopback address |
+
+- A new flag, `-livekit-entrance-addr`, starts the entrance. The
+  listener API requires it. The process refuses to start with the listener
+  API alone.
+- The entrance forwards to the server that `-livekit-url` names.
+- `livekit_url` in the token response names the entrance. Its flag
+  `-livekit-public-url` keeps its form.
+
+### Refusals
+
+The app never reads the body of a refusal, because the LiveKit package makes
+the call. The body still has the error object of this contract.
+
+| Status | `code` | Case |
+| --- | --- | --- |
+| 401 | `bad_token` | Missing or broken token, or a token in the query string |
+| 403 | `no_admission` | No admission of this device for the event |
+| 403 | `revoked` | Staff revoked the admission |
+| 403 | `admission_expired` | The admission ended |
+| 404 | `not_found` | Any other route |
+| 429 | `too_many_connections` | A connection limit is full |
+| 503 | `venue_time_unavailable` | No usable venue time |
+
+`bad_token` and `too_many_connections` are new codes. No other route returns
+them. After any refusal, the app asks for a challenge. That answer tells
+whether the app stops or tries again.
+
+### Revocation response
+
+The fields stay. The text on status 202 changes: the removal failed, and the
+entrance already refuses the device. The listener may keep the current
+session until the next successful pass of the sweep, not for one token
+lifetime.
