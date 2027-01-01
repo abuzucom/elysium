@@ -80,7 +80,8 @@ func isLoopbackHost(host string) bool {
 }
 
 // RemoveParticipant removes identity from room. The call carries a room
-// admin token scoped to that room only.
+// admin token scoped to that room only. It repeats once when LiveKit has no
+// answer.
 func (r *LiveKitRooms) RemoveParticipant(ctx context.Context, room, identity string) error {
 	token, err := auth.NewAccessToken(r.apiKey, r.apiSecret).
 		SetVideoGrant(&auth.VideoGrant{RoomAdmin: true, Room: room}).
@@ -97,9 +98,14 @@ func (r *LiveKitRooms) RemoveParticipant(ctx context.Context, room, identity str
 	if err != nil {
 		return fmt.Errorf("attach room admin token: %w", err)
 	}
-	_, err = r.client.RemoveParticipant(callCtx, &livekit.RoomParticipantIdentity{Room: room, Identity: identity})
-	var twirpErr twirp.Error
-	if errors.As(err, &twirpErr) && twirpErr.Code() == twirp.NotFound {
+	participant := &livekit.RoomParticipantIdentity{Room: room, Identity: identity}
+	_, err = r.client.RemoveParticipant(callCtx, participant)
+	if hasTwirpCode(err, twirp.Unavailable) {
+		// The participant may have left during the call. LiveKit then waits
+		// for an answer that never comes. A second call finds it gone.
+		_, err = r.client.RemoveParticipant(callCtx, participant)
+	}
+	if hasTwirpCode(err, twirp.NotFound) {
 		// The participant already left or never joined.
 		return nil
 	}
@@ -112,4 +118,10 @@ func (r *LiveKitRooms) RemoveParticipant(ctx context.Context, room, identity str
 		return fmt.Errorf("remove participant: %w", err)
 	}
 	return nil
+}
+
+// hasTwirpCode reports whether err is a room service error with the code.
+func hasTwirpCode(err error, code twirp.ErrorCode) bool {
+	var twirpErr twirp.Error
+	return errors.As(err, &twirpErr) && twirpErr.Code() == code
 }

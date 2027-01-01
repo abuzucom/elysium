@@ -182,6 +182,7 @@ func TestRunServesFullFlowAcrossBothAPIs(t *testing.T) {
 		"-dev-system-clock",
 		"-listener-addr", "127.0.0.1:0",
 		"-livekit-public-url", testPublicLiveKitURL,
+		"-livekit-entrance-addr", "127.0.0.1:0",
 		"-venue-ca-cert-file", venue.caFile,
 		"-staff-addr", "127.0.0.1:0",
 	}

@@ -40,9 +40,10 @@ var (
 	}
 )
 
-// Names of the two APIs in log lines and error messages.
+// Names of the servers in log lines and error messages.
 const (
 	listenerAPIName = "listener API"
+	entranceName    = "LiveKit entrance"
 	staffAPIName    = "staff API"
 )
 
@@ -64,9 +65,9 @@ func validateListenerFlags(cfg config) error {
 	hasCert := cfg.listenerTLSCertFile != ""
 	hasKey := cfg.listenerTLSKeyFile != ""
 	if cfg.listenerAddr == "" {
-		if hasCert || hasKey || cfg.liveKitPublicURL != "" || cfg.venueCAFile != "" {
-			return errors.New("-listener-tls-cert-file, -listener-tls-key-file, -livekit-public-url, and -venue-ca-cert-file " +
-				"require -listener-addr")
+		if hasCert || hasKey || cfg.liveKitPublicURL != "" || cfg.venueCAFile != "" || cfg.entranceAddr != "" {
+			return errors.New("-listener-tls-cert-file, -listener-tls-key-file, -livekit-public-url, -livekit-entrance-addr, " +
+				"and -venue-ca-cert-file require -listener-addr")
 		}
 		return nil
 	}
@@ -78,6 +79,14 @@ func validateListenerFlags(cfg config) error {
 	}
 	if cfg.venueCAFile == "" {
 		return errors.New("-listener-addr requires -venue-ca-cert-file")
+	}
+	// Phones without the entrance would need the LiveKit port itself. A
+	// revoked phone could then return with a renewed token.
+	if cfg.entranceAddr == "" {
+		return errors.New("-listener-addr requires -livekit-entrance-addr")
+	}
+	if _, _, err := net.SplitHostPort(cfg.entranceAddr); err != nil {
+		return fmt.Errorf("-livekit-entrance-addr must be host:port: %w", err)
 	}
 	if hasCert != hasKey {
 		return errors.New("-listener-tls-cert-file and -listener-tls-key-file must be set together")
@@ -149,8 +158,7 @@ func newStaffServer(cfg config, service httpapi.StaffService, logger *slog.Logge
 	return newAPIServer(staffAPIName, handler, listener, false, logger), nil
 }
 
-// newListenerServer builds the listener API and binds its address. It
-// refuses plain HTTP on any address that is not loopback.
+// newListenerServer builds the listener API and binds its address.
 func newListenerServer(cfg config, authority venueAuthority, service httpapi.ListenerService, logger *slog.Logger) (*apiServer, error) {
 	handler, err := httpapi.NewListenerHandler(httpapi.ListenerConfig{
 		Service:    service,
@@ -161,25 +169,53 @@ func newListenerServer(cfg config, authority venueAuthority, service httpapi.Lis
 	if err != nil {
 		return nil, err
 	}
+	return newPhoneServer(listenerAPIName, cfg.listenerAddr, handler, cfg, authority, logger)
+}
+
+// newEntranceServer builds the LiveKit entrance and binds its address. It
+// uses the certificate of the listener API.
+func newEntranceServer(cfg config, authority venueAuthority, service httpapi.EntranceService, logger *slog.Logger) (*apiServer, error) {
+	handler, err := httpapi.NewEntranceHandler(httpapi.EntranceConfig{
+		Service:    service,
+		LiveKitURL: cfg.liveKitURL,
+		Logger:     logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	server, err := newPhoneServer(entranceName, cfg.entranceAddr, handler, cfg, authority, logger)
+	if err != nil {
+		return nil, err
+	}
+	// Shutdown does not know upgraded connections. Their context ends them.
+	connections, end := context.WithCancel(context.Background())
+	server.server.BaseContext = func(net.Listener) context.Context { return connections }
+	server.server.RegisterOnShutdown(end)
+	return server, nil
+}
+
+// newPhoneServer binds an address that phones reach. It refuses plain HTTP
+// on any address that is not loopback.
+func newPhoneServer(name, addr string, handler http.Handler, cfg config, authority venueAuthority, logger *slog.Logger) (*apiServer, error) {
 	tlsConfig, err := loadListenerTLS(cfg, authority)
 	if err != nil {
 		return nil, err
 	}
-	listener, err := net.Listen("tcp", cfg.listenerAddr)
+	listener, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("bind listener API: %w", err)
+		return nil, fmt.Errorf("bind %s: %w", name, err)
 	}
 	if tlsConfig == nil && !isLoopbackListener(listener) {
 		// A failed close leaves nothing to recover. The refusal below
 		// already stops the process.
 		_ = listener.Close()
-		return nil, fmt.Errorf("listener API on %s needs TLS: set -listener-tls-cert-file and -listener-tls-key-file, "+
-			"or bind a loopback address", cfg.listenerAddr)
+		return nil, fmt.Errorf("%s on %s needs TLS: set -listener-tls-cert-file and -listener-tls-key-file, "+
+			"or bind a loopback address", name, addr)
 	}
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
 	}
-	return newAPIServer(listenerAPIName, handler, listener, tlsConfig != nil, logger), nil
+	return newAPIServer(name, handler, listener, tlsConfig != nil, logger), nil
 }
 
 // loadListenerTLS returns the TLS configuration from the certificate and
@@ -247,13 +283,19 @@ func (s *apiServer) run(ctx context.Context) error {
 // newServers builds every API the configuration turns on. When one
 // fails to start, it releases the addresses already bound.
 func newServers(cfg config, authority venueAuthority, service *admission.Service, logger *slog.Logger) ([]*apiServer, error) {
-	servers := make([]*apiServer, 0, 2)
+	servers := make([]*apiServer, 0, 3)
 	if cfg.listenerAddr != "" {
 		server, err := newListenerServer(cfg, authority, service, logger)
 		if err != nil {
 			return nil, err
 		}
 		servers = append(servers, server)
+		entrance, err := newEntranceServer(cfg, authority, service, logger)
+		if err != nil {
+			closeServers(servers)
+			return nil, err
+		}
+		servers = append(servers, entrance)
 	}
 	if cfg.staffAddr != "" {
 		server, err := newStaffServer(cfg, service, logger)

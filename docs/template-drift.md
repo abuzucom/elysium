@@ -41,6 +41,8 @@ with its copies, `scripts/`, `hooks/`, `skills/`, `tests/`, `broker/`,
   review callers of this repository.
 - `tests/test_app_native_tests.py` is a local test. It checks that CI runs
   the native tests of the app.
+- `tests/test_eventsvc_livekit_job.py` is a local test. It checks that CI
+  runs the event service against a real LiveKit server.
 - `tests/test_app_link_registration.py` is a local test. It checks that both
   platforms open join links.
 - `hook-coverage-baseline.json` is the template file. The tool refuses to

@@ -44,7 +44,9 @@ type config struct {
 	devSystemClock bool
 	// listenerAddr is the listener API address. Empty runs no listener
 	// API.
-	listenerAddr        string
+	listenerAddr string
+	// entranceAddr is where phones reach LiveKit. The listener API needs it.
+	entranceAddr        string
 	listenerTLSCertFile string
 	listenerTLSKeyFile  string
 	// venueCAFile holds the venue authority certificate. The listener API
@@ -75,6 +77,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.DurationVar(&cfg.maxClockOffset, "max-clock-offset", defaultMaxClockOffset, "largest tolerated gap between the system clock and venue UTC")
 	flags.BoolVar(&cfg.devSystemClock, "dev-system-clock", false, "treat the system clock as synchronized venue UTC; local testing only, requires a loopback LiveKit URL")
 	flags.StringVar(&cfg.listenerAddr, "listener-addr", "", "host:port of the listener API; empty runs no listener API")
+	flags.StringVar(&cfg.entranceAddr, "livekit-entrance-addr", "", "host:port where phones reach LiveKit through the event service (required with -listener-addr)")
 	flags.StringVar(&cfg.listenerTLSCertFile, "listener-tls-cert-file", "", "PEM certificate chain of the listener API; required unless -listener-addr is a loopback address")
 	flags.StringVar(&cfg.listenerTLSKeyFile, "listener-tls-key-file", "", "PEM private key of the listener API, readable by its owner only")
 	flags.StringVar(&cfg.venueCAFile, "venue-ca-cert-file", "", "PEM certificate of the venue authority that phones trust (required with -listener-addr)")

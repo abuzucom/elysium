@@ -324,12 +324,14 @@ func TestVerifyServerAcceptsIntermediate(t *testing.T) {
 
 // startVenue runs the whole process over TLS with both APIs and returns
 // clients for them. The listener client trusts only the venue authority.
-func startVenue(t *testing.T, venue testVenue) (staff, listener apiClient, logs *syncBuffer) {
+// A flag in extraArgs replaces an earlier value.
+func startVenue(t *testing.T, venue testVenue, extraArgs ...string) (staff, listener apiClient, logs *syncBuffer) {
 	t.Helper()
 	certFile, keyFile := venue.writeServerFiles(t, 0o600)
 	args := append(listenerArgs(t, writeSecret(t, testSecret, 0o600)),
 		"-venue-ca-cert-file", venue.caFile, "-dev-system-clock", "-staff-addr", "127.0.0.1:0",
 		"-listener-tls-cert-file", certFile, "-listener-tls-key-file", keyFile)
+	args = append(args, extraArgs...)
 	logs = newSyncBuffer()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

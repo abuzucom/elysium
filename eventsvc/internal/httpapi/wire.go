@@ -120,6 +120,12 @@ var (
 	}
 )
 
+// failBadToken refuses a request at the LiveKit entrance.
+var failBadToken = failure{
+	status: http.StatusUnauthorized, code: "bad_token",
+	message: "The LiveKit token is missing or does not verify.",
+}
+
 // Failures both APIs share.
 var (
 	failUnknownEvent = failure{
@@ -202,6 +208,16 @@ var listenerFailures = []failureRule{
 	}},
 }
 
+// entranceFailures holds every admission error the LiveKit entrance can
+// return (event API contract, amendment A2).
+var entranceFailures = append([]failureRule{
+	{admission.ErrBadToken, failBadToken},
+	{admission.ErrTooManySessions, failure{
+		status: http.StatusTooManyRequests, code: "too_many_connections",
+		message: "Too many open connections.",
+	}},
+}, listenerFailures...)
+
 // staffFailures holds every admission error the staff routes can
 // return. A missing admission is 404 here. The listener API answers 403,
 // because there the caller names its own device.
@@ -231,6 +247,9 @@ var staffFailures = []failureRule{
 // listenerFailure returns the listener API response for an admission
 // error.
 func listenerFailure(err error) failure { return matchFailure(listenerFailures, err) }
+
+// entranceFailure returns the entrance response for an admission error.
+func entranceFailure(err error) failure { return matchFailure(entranceFailures, err) }
 
 // staffFailure returns the staff API response for an admission error.
 func staffFailure(err error) failure { return matchFailure(staffFailures, err) }
