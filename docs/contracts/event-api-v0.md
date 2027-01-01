@@ -7,7 +7,7 @@ route, a field, a signed message, or an error code requires new approval
 2026-12-31, adds the venue certificate route and binds the signatures to
 the venue. The event service implements it. The app holds a client for it.
 Amendment A2, approved by the active human on 2026-12-31, adds the guarded
-LiveKit entrance. No code implements it yet.
+LiveKit entrance. The event service implements it.
 
 ## Purpose
 
@@ -425,8 +425,8 @@ flows 2 and 3.
 
 ## Amendment A2: guarded LiveKit entrance
 
-Status: Approved by the active human on 2026-12-31. No code implements it
-yet.
+Status: Approved by the active human on 2026-12-31. The event service
+implements it.
 
 Amendment A4 of `docs/design/event-flow-v0.md` holds the reasons and the
 rules. This amendment changes the interface of the event service.
