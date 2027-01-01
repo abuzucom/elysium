@@ -367,6 +367,11 @@ These Gate 0 findings remain unverified.
   listener and take its place. Admission is one session at a time, not
   bound to the device key.
   Relaying the audio itself stays outside access control.
+- Revoked access does not hold yet. LiveKit renews the token of every
+  participant, so a phone with a modified app can join again after a
+  removal. Amendment A4 of `docs/design/event-flow-v0.md` holds the
+  approved fix. No code implements it yet.
+  No deployment may rely on revocation before that.
 
 ## Event service core (experimental configuration and findings)
 

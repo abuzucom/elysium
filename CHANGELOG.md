@@ -7,10 +7,12 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.14.1] (2027-01-01)
+## [0.15.1] (2027-01-01)
 
 ### Added
 
+- Approve a guarded LiveKit entrance and a room check for revoked access.
+- Record the decisions on listening in the app.
 - Add a Roadmap section to the README. It links the task index in the GitHub
   issues.
 
