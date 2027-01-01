@@ -41,6 +41,8 @@ with its copies, `scripts/`, `hooks/`, `skills/`, `tests/`, `broker/`,
   review callers of this repository.
 - `tests/test_app_native_tests.py` is a local test. It checks that CI runs
   the native tests of the app.
+- `tests/test_app_link_registration.py` is a local test. It checks that both
+  platforms open join links.
 - `hook-coverage-baseline.json` is the template file. The tool refuses to
   write a baseline as root. Every file under `hooks/` matches the template.
 - `hooks/trusted-owners.txt` names `abuzucom`. The active human approved

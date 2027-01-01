@@ -1,8 +1,9 @@
 # Join link contract, version 0
 
 Status: Approved v0 by the active human on 2026-12-31. `app/lib/join`
-implements the reading rules and the trust rules. No screen uses them yet. Any change to the form, a field, or an app rule requires new
-approval (bootstrap section 5).
+implements this contract except trust rule 6. The app does not store the
+certificate yet. Any change to the form, a field, or an app rule requires
+new approval (bootstrap section 5).
 
 ## Purpose
 
