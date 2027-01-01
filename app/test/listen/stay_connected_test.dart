@@ -135,6 +135,7 @@ void main() {
         await tester.pump(const Duration(minutes: 5));
         await tester.pump(const Duration(seconds: 59));
         expect(venue.challenges, 1);
+        expect(controller.state, playing());
         await tester.pump(const Duration(seconds: 1));
         expect(venue.challenges, 2);
       });
@@ -384,6 +385,7 @@ void main() {
         await end(tester);
         await tester.pump(const Duration(seconds: 59));
         expect(venue.challenges, 1);
+        expect(controller.state, playing(isReconnecting: true));
         await tester.pump(const Duration(seconds: 1));
         expect(venue.challenges, 2);
       });
