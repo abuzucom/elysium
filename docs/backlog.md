@@ -371,9 +371,9 @@ These Gate 0 findings remain unverified.
   token of every participant and accepts it after a removal. A phone that
   reaches the LiveKit signaling port itself can therefore return. The
   LiveKit setting `bind_addresses` must close that port to phones.
-- The room check of amendment A4 (`docs/design/event-flow-v0.md`, rule 3) is
-  open. A connection that passes the entrance just before a revocation can
-  reach the room just after the removal. No code ends that session yet.
+- A connection that passes the entrance just before a revocation can reach
+  the room just after the removal. The room check ends that session within
+  one sweep interval.
 
 ## Event service core (experimental configuration and findings)
 
@@ -588,7 +588,8 @@ These Gate 0 findings remain unverified.
   phones. It uses the query string only in a browser.
 - `-livekit-public-url` must name the entrance. The process does not compare
   the two, because it does not know its public name.
-- The effect of an event service outage on running audio is not measured.
+- An event service outage ends the signaling of every phone. LiveKit keeps
+  sending audio for at least 50 seconds. The reaction of the app is open.
 - A connection without any request delays the stop of the listener API and
   of the entrance by 5 seconds. The process then exits with an error. The Go
   server treats such a connection as active for 5 seconds.
@@ -597,6 +598,17 @@ These Gate 0 findings remain unverified.
   finds the phone gone.
 - The CI job `livekit-integration` revokes a phone in front of a real
   LiveKit server and tries its renewed token again.
+
+## Room check (experimental configuration and findings)
+
+- Each sweep makes one list call per event in the sweep. That includes
+  events that have not started yet.
+- One sweep makes at most 256 removal calls, those for ended admissions
+  included. The next room check starts after the last identity it tried.
+- The room check removes any participant except `gateway`. A recorder or a
+  test client needs an exception first.
+- An event stays in the sweep for 15 minutes after its last removal.
+- Without usable venue time, the room check removes nobody.
 
 ## Listener app event client (experimental configuration and findings)
 

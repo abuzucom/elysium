@@ -7,12 +7,18 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
-## [0.17.0] (2027-01-01)
+## [0.18.0] (2027-01-02)
 
 ### Added
 
 - Renew the listener token during a session and join again after an
   interruption of up to 30 minutes.
+
+## [0.17.0] (2027-01-01)
+
+### Added
+
+- Remove room guests without an admission every 15 seconds.
 - Let phones reach LiveKit only through the event service.
 - Approve a guarded LiveKit entrance and a room check for revoked access.
 - Record the decisions on listening in the app.

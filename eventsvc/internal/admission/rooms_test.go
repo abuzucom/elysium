@@ -24,7 +24,7 @@ type removal struct {
 	identity string
 }
 
-// recordingRooms is a RoomRemover that records calls and returns err.
+// recordingRooms implements Rooms. It records calls and returns err.
 // A non-nil during runs inside each call, outside the lock, to model
 // work that happens while the room service call is in flight.
 type recordingRooms struct {
@@ -34,6 +34,42 @@ type recordingRooms struct {
 	during   func()
 	// failing lists identities whose removal fails with errRoomService.
 	failing map[string]bool
+	// present lists the participants per room. A successful removal takes
+	// one out.
+	present map[string][]string
+	listErr error
+	// duringList runs inside each listing.
+	duringList func()
+}
+
+func (r *recordingRooms) ListIdentities(_ context.Context, room string) ([]string, error) {
+	r.mu.Lock()
+	duringList := r.duringList
+	r.mu.Unlock()
+	if duringList != nil {
+		duringList()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.present[room]), r.listErr
+}
+
+func (r *recordingRooms) setPresent(room string, identities ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.present = map[string][]string{room: identities}
+}
+
+func (r *recordingRooms) setListErr(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listErr = err
+}
+
+func (r *recordingRooms) setDuringList(during func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.duringList = during
 }
 
 func (r *recordingRooms) RemoveParticipant(_ context.Context, room, identity string) error {
@@ -48,6 +84,11 @@ func (r *recordingRooms) RemoveParticipant(_ context.Context, room, identity str
 	r.removals = append(r.removals, removal{room: room, identity: identity})
 	if r.failing[identity] {
 		return errRoomService
+	}
+	if r.err == nil {
+		if r.present != nil {
+			r.present[room] = slices.DeleteFunc(r.present[room], func(other string) bool { return other == identity })
+		}
 	}
 	return r.err
 }
@@ -241,6 +282,20 @@ type fakeRoomService struct {
 	mu      sync.Mutex
 	err     error
 	request *livekit.RoomParticipantIdentity
+	// participants, listErr, and listedRoom belong to ListParticipants.
+	participants []*livekit.ParticipantInfo
+	listErr      error
+	listedRoom   string
+}
+
+func (f *fakeRoomService) ListParticipants(_ context.Context, request *livekit.ListParticipantsRequest) (*livekit.ListParticipantsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listedRoom = request.Room
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &livekit.ListParticipantsResponse{Participants: f.participants}, nil
 }
 
 func (f *fakeRoomService) RemoveParticipant(_ context.Context, request *livekit.RoomParticipantIdentity) (*livekit.RemoveParticipantResponse, error) {
@@ -921,23 +976,27 @@ func TestFailedSweepRemovalBlocksApprovalWithoutGap(t *testing.T) {
 	}
 }
 
-// nilMapRooms is a map type implementing RoomRemover. Its nil value must
+// nilMapRooms is a map type implementing Rooms. Its nil value must
 // not pass configuration validation.
 type nilMapRooms map[string]bool
 
 func (nilMapRooms) RemoveParticipant(context.Context, string, string) error { return nil }
 
-// nilFuncRooms is a func type implementing RoomRemover.
+func (nilMapRooms) ListIdentities(context.Context, string) ([]string, error) { return nil, nil }
+
+// nilFuncRooms is a func type implementing Rooms.
 type nilFuncRooms func(context.Context, string, string) error
 
 func (f nilFuncRooms) RemoveParticipant(ctx context.Context, room, identity string) error {
 	return f(ctx, room, identity)
 }
 
+func (nilFuncRooms) ListIdentities(context.Context, string) ([]string, error) { return nil, nil }
+
 func TestNewServiceRejectsTypedNilRoomsOfAnyKind(t *testing.T) {
 	var nilMap nilMapRooms
 	var nilFunc nilFuncRooms
-	for name, rooms := range map[string]RoomRemover{"map": nilMap, "func": nilFunc} {
+	for name, rooms := range map[string]Rooms{"map": nilMap, "func": nilFunc} {
 		clock := &fakeClock{}
 		_, err := NewService(Config{
 			Clock:            clock,
