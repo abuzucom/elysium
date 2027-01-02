@@ -57,7 +57,7 @@ type Config struct {
 	LiveKitAPISecret string
 	// Rooms removes participants from LiveKit rooms on revocation and
 	// at admission end. Production code passes a LiveKitRooms.
-	Rooms RoomRemover
+	Rooms Rooms
 	// Authority names the venue in every device signature. A process
 	// that serves no phone leaves it zero. The service then refuses
 	// every signed device call.
@@ -146,6 +146,12 @@ type Service struct {
 	challenges      map[string]challenge
 	// eventChallenges counts outstanding challenges per event.
 	eventChallenges map[string]int
+	// roomCheckCursors holds the last identity each event's room check
+	// tried to remove. The next check starts after it.
+	roomCheckCursors map[string]string
+	// sweepUntil holds, per event, the monotonic time until which the last
+	// removal keeps the event in the sweep.
+	sweepUntil map[string]time.Duration
 	// sessions holds the open LiveKit connections per device.
 	sessions map[deviceKey]map[*openSession]bool
 	// sessionCount counts the open connections of all devices.
@@ -169,6 +175,8 @@ func NewService(cfg Config) (*Service, error) {
 		sweepHolds:        make(map[string]string),
 		challenges:        make(map[string]challenge),
 		eventChallenges:   make(map[string]int),
+		roomCheckCursors:  make(map[string]string),
+		sweepUntil:        make(map[string]time.Duration),
 		sessions:          make(map[deviceKey]map[*openSession]bool),
 	}, nil
 }
@@ -397,13 +405,7 @@ func (s *Service) markRevoked(eventID, deviceID, admissionID string) (Admission,
 func (s *Service) endRemoval(eventID, deviceID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := deviceKey{eventID, deviceID}
-	remaining := s.pendingRemovals[key] - 1
-	if remaining <= 0 {
-		delete(s.pendingRemovals, key)
-		return
-	}
-	s.pendingRemovals[key] = remaining
+	s.dropPendingRemoval(deviceKey{eventID, deviceID})
 }
 
 // Challenge returns a single-use random challenge bound to one event.
@@ -557,8 +559,9 @@ func (s *Service) removeChallenge(key string) {
 
 // SweepEventIDs returns the events the expiry sweep loop sweeps now, in
 // identifier order: every event whose end plus grace lies within
-// ExpirySweepLinger of the latest possible venue time or later, and every
-// event that still has devices on its retry list. The linger keeps an
+// ExpirySweepLinger of the latest possible venue time or later, every
+// event with a removal within the last ExpirySweepLinger, and every event
+// that still has devices on its retry list. The linger keeps an
 // event in the sweep after its end, so the sweeps that remove its last
 // devices still run. The retry list keeps an event with owed removals in
 // the sweep however long ago it ended.
@@ -578,6 +581,14 @@ func (s *Service) SweepEventIDs() ([]string, error) {
 			selected[eventID] = true
 		}
 	}
+	now := s.cfg.Monotonic()
+	for eventID, until := range s.sweepUntil {
+		if now >= until {
+			delete(s.sweepUntil, eventID)
+			continue
+		}
+		selected[eventID] = true
+	}
 	ids := make([]string, 0, len(selected))
 	for eventID := range selected {
 		ids = append(ids, eventID)
@@ -596,8 +607,9 @@ const maxRemovalsPerSweep = 256
 const maxRetriesPerSweep = maxRemovalsPerSweep / 2
 
 // ExpireAdmissions removes devices from the event room whose admission
-// ended, or was revoked without a successful room removal. It returns the
-// number of devices removed. The server loop calls it periodically for
+// ended, or was revoked without a successful room removal. It then removes
+// every other participant without a valid admission. It returns the number
+// of participants removed. The server loop calls it periodically for
 // each event.
 //
 // A sweep first handles the event's retry list, then reads at most
@@ -647,9 +659,13 @@ func (s *Service) ExpireAdmissions(ctx context.Context, eventID string) (int, er
 	if firstFailure != nil {
 		// The error keeps one sample and a count, so its size does not
 		// grow with the number of admissions.
-		return result.removed, fmt.Errorf("%d of %d room removals failed, first: %w", len(result.failedAt), result.attempted, firstFailure)
+		firstFailure = fmt.Errorf("%d of %d room removals failed, first: %w", len(result.failedAt), result.attempted, firstFailure)
 	}
-	return result.removed, nil
+	if errors.Is(firstFailure, context.DeadlineExceeded) || ctx.Err() != nil {
+		return result.removed, firstFailure
+	}
+	strays, err := s.checkRoom(ctx, eventID, maxRemovalsPerSweep-result.attempted)
+	return result.removed + strays, errors.Join(firstFailure, err)
 }
 
 // sweepItem is one admission a sweep tries to remove.
@@ -830,6 +846,9 @@ func (s *Service) finishRemoval(admission Admission, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := deviceKey{admission.EventID, admission.DeviceID}
+	if err == nil {
+		s.noteRemoval(admission.EventID)
+	}
 	if current, ok := s.cfg.Store.Admission(admission.EventID, admission.DeviceID); ok && current.ID == admission.ID {
 		if err == nil {
 			current.RoomRemoved = true
@@ -838,12 +857,7 @@ func (s *Service) finishRemoval(admission Admission, err error) {
 		}
 		s.cfg.Store.PutAdmission(current)
 	}
-	remaining := s.pendingRemovals[key] - 1
-	if remaining <= 0 {
-		delete(s.pendingRemovals, key)
-		return
-	}
-	s.pendingRemovals[key] = remaining
+	s.dropPendingRemoval(key)
 }
 
 // addRetryRemoval puts a device on the event's retry list when it has
@@ -865,8 +879,8 @@ func (s *Service) setSweepCursor(eventID, deviceID string) {
 }
 
 // beginRemoval starts a pending removal and ends the open connections of
-// the device when the stored admission is still the given one. The check and the start share one
-// locked step, so no approval can slip in between.
+// the device when the stored admission is still the given one. The check
+// and the start share one locked step, so no approval can slip in between.
 func (s *Service) beginRemoval(admission Admission) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -874,9 +888,7 @@ func (s *Service) beginRemoval(admission Admission) bool {
 	if !ok || current.ID != admission.ID {
 		return false
 	}
-	key := deviceKey{admission.EventID, admission.DeviceID}
-	s.pendingRemovals[key]++
-	s.endSessions(key)
+	s.startRemoval(deviceKey{admission.EventID, admission.DeviceID})
 	return true
 }
 
@@ -887,6 +899,7 @@ func (s *Service) beginRemoval(admission Admission) bool {
 func (s *Service) markRoomRemoved(ended Admission) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.noteRemoval(ended.EventID)
 	current, ok := s.cfg.Store.Admission(ended.EventID, ended.DeviceID)
 	if !ok || current.ID != ended.ID {
 		return
