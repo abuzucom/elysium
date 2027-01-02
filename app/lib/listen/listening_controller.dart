@@ -177,7 +177,7 @@ class ListeningController extends ChangeNotifier {
     if (session != _session) {
       return;
     }
-    if (_isOverdue) {
+    if (_isAttemptOverdue) {
       await _leave(JoinProblem.connectionLost);
       return;
     }
@@ -187,7 +187,7 @@ class ListeningController extends ChangeNotifier {
     if (session != _session) {
       return;
     }
-    if (_isOverdue) {
+    if (_isAttemptOverdue) {
       await _leave(JoinProblem.connectionLost);
       return;
     }
@@ -248,9 +248,9 @@ class ListeningController extends ChangeNotifier {
   Duration get _rejoinTimeLeft =>
       _rejoinLimit - _longer(_now() - _interruption, _wallTime().difference(_interruptionWallTime));
 
-  /// Whether the interruption lasted too long. The phone can sleep during any
-  /// step of an attempt.
-  bool get _isOverdue => _isReconnecting && _rejoinTimeLeft <= Duration.zero;
+  /// Whether an attempt to join again outlasts the limit. The phone can sleep
+  /// during any step of it. A tap on "Play" starts without attempts.
+  bool get _isAttemptOverdue => _attempts > 0 && _rejoinTimeLeft <= Duration.zero;
 
   void _planRejoin(Duration pause) {
     final regular = _rejoinWaits[min(_attempts, _rejoinWaits.length - 1)] * (1 - _random() / 2);
@@ -266,7 +266,7 @@ class ListeningController extends ChangeNotifier {
   /// Joins with a new token. The event service refuses it to a phone without
   /// access.
   Future<void> _rejoin() async {
-    if (_isOverdue) {
+    if (_isAttemptOverdue) {
       await _leave(JoinProblem.connectionLost);
       return;
     }
@@ -311,7 +311,7 @@ class ListeningController extends ChangeNotifier {
         _noteInterruption();
         _isReconnecting = true;
       case ConnectionChanged():
-        if (_isOverdue) {
+        if (_isReconnecting && _rejoinTimeLeft <= Duration.zero) {
           unawaited(_leave(JoinProblem.connectionLost));
           return;
         }

@@ -311,6 +311,42 @@ void main() {
       expect(venue.challenges, 1);
     });
 
+    session('a report of the joining player does not lift the limit', (tester) async {
+      final joined = Completer<void>();
+      players.onPlay = (_) => joined.future;
+      await end(tester);
+      players.created.last.emit(const ConnectionChanged(isReconnecting: false));
+      slept = const Duration(minutes: 30);
+      joined.complete();
+      await tester.pump();
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+      expect(players.created.map((player) => player.stops), [1, 1]);
+    });
+
+    session('a report of a failed player does not lift the limit', (tester) async {
+      players.onPlay = (_) async => throw const VenueUnreachableException();
+      await end(tester);
+      players.created.last.emit(const ConnectionChanged(isReconnecting: false));
+      players.onPlay = null;
+      slept = const Duration(minutes: 30);
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+      expect(venue.challenges, 1);
+    });
+
+    session('a tap on Play after the limit plays', (tester) async {
+      venue.challenge = const VenueUnreachableException();
+      await end(tester);
+      slept = const Duration(minutes: 30);
+      await tester.pump(const Duration(seconds: 2));
+      venue.approve();
+      await controller.play();
+
+      expect(controller.state, playing());
+    });
+
     session('an attempt that ends within the time plays', (tester) async {
       final joined = Completer<void>();
       players.onPlay = (_) => joined.future;
