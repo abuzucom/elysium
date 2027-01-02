@@ -7,6 +7,13 @@ A version heading puts the UTC release date in parentheses. Each date has
 one entry. A later change on the same day raises the version and joins
 that entry.
 
+## [0.18.0] (2027-01-02)
+
+### Added
+
+- Renew the listener token during a session and join again after an
+  interruption of up to 30 minutes.
+
 ## [0.17.0] (2027-01-01)
 
 ### Added

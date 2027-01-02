@@ -661,9 +661,19 @@ These Gate 0 findings remain unverified.
   authority. A test covers this with real TLS connections.
 - After the end of a session, the app asks the event service for a challenge.
   The answer tells a revocation from a network fault.
-- The app does not renew its token during a session yet. LiveKit renews the
-  token by itself. The app also does not join again after the LiveKit client
-  gives up.
+- The app requests a new token every 5 minutes during a session. The answer
+  also tells whether the access still holds. LiveKit renews its own copy of
+  the token by itself.
+- The LiveKit client gives up after about 45 seconds. The app then joins
+  again with a new token. The first attempt starts at once. The waits grow
+  to 30 seconds. Chance shortens each wait by up to half.
+- The attempts end after 30 minutes by human decision (2027-01-01). The
+  listener then taps "Play" again. Short returns do not extend this time. The
+  limit also holds for a phone that slept. A tap on "Stop" or "Leave", the end
+  of the access, and a lasting problem end the attempts earlier. The app does
+  not join again after another device took over the access.
+- No automatic test covers a long interruption on a real phone. A manual test
+  must turn off the wireless network for more than one minute.
 - Audio stops or continues in the background as the phone decides. The
   locked screen needs a later change.
 - `gateway` is the only participant whose audio counts as the program.
