@@ -286,6 +286,42 @@ void main() {
       }
     });
 
+    session('joins no room after a sleep during the token request', (tester) async {
+      venue.hold = Completer<void>();
+      await end(tester);
+      slept = const Duration(minutes: 30);
+      venue.hold!.complete();
+      await tester.pump();
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+      expect(players.created, hasLength(1));
+    });
+
+    session('leaves the room after a sleep while the player joins', (tester) async {
+      final joined = Completer<void>();
+      players.onPlay = (_) => joined.future;
+      await end(tester);
+      slept = const Duration(minutes: 30);
+      joined.complete();
+      await tester.pump();
+
+      expect(controller.state, readyWith(JoinProblem.connectionLost));
+      expect(players.created.map((player) => player.stops), [1, 1]);
+      await tester.pump(const Duration(hours: 1));
+      expect(venue.challenges, 1);
+    });
+
+    session('an attempt that ends within the time plays', (tester) async {
+      final joined = Completer<void>();
+      players.onPlay = (_) => joined.future;
+      await end(tester);
+      slept = const Duration(minutes: 29);
+      joined.complete();
+      await tester.pump();
+
+      expect(controller.state, playing());
+    });
+
     session('a wall clock that moves back does not extend the time', (tester) async {
       venue.challenge = const VenueUnreachableException();
       await end(tester);
